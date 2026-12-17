@@ -1,0 +1,51 @@
+"use strict";
+const body=document.querySelector("#admin-body"), links=document.querySelector("#admin-links"), signout=document.querySelector("#signout");
+const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const categories={"":"运营总览",event:"组局活动",merchant:"商户入驻",post:"广场内容",support:"互助社区",guard:"护卫队",feedback:"组局反馈",review:"搭友评价",join:"报名记录",vip:"会员意向",recharge:"充值演示"};
+const statuses={active:"公开",pending:"待审核",approved:"已通过",rejected:"未通过",resolved:"已处理",hidden:"已隐藏",cancelled:"已取消",demo:"演示登记"};
+let data, chosen="";
+async function api(path, payload) {
+  const response=await fetch(path,payload===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  const json=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(json.error || (response.status===401?"请输入管理密钥。":"操作未完成。"));
+  return json;
+}
+function step(record) {
+  const options={merchant:[["approved","通过"],["rejected","拒绝"]],guard:[["resolved","已处理"],["rejected","驳回"]],
+    feedback:[["resolved","已处理"],["rejected","驳回"]],review:[["approved","通过"],["rejected","拒绝"]],
+    event:[["active","恢复"],["hidden","隐藏"]],post:[["active","恢复"],["hidden","隐藏"]],support:[["active","恢复"],["hidden","隐藏"]]};
+  return (options[record.kind]||[]).filter(([id])=>id!==record.status).map(([id,label])=>'<button class="tag" data-id="'+esc(record.id)+'" data-kind="'+esc(record.kind)+'" data-status="'+id+'">'+label+'</button>').join(" ");
+}
+function render() {
+  links.innerHTML=Object.entries(categories).map(([key,label])=>'<button data-tab="'+key+'" class="'+(key===chosen?"active":"")+'">'+label+'</button>').join("");
+  const records=data.items.filter(record=>!chosen || chosen===record.kind);
+  const details=record=>[record.body.location,record.body.when,record.body.venue,record.body.contact,record.body.detail,record.body.yuan&&"¥"+record.body.yuan].filter(Boolean).map(esc).join(" · ");
+  const seeds=chosen==="event"?data.seeded.map(record=>'<tr><td>'+esc(record.title)+'</td><td>示例组局</td><td>示例</td><td>'+esc(record.location)+'</td><td>—</td></tr>').join(""):"";
+  body.innerHTML='<div class="admin-summary">'+["event","merchant","join","guard"].map(kind=>'<div class="panel"><small>'+categories[kind]+'</small><strong>'+(data.counts[kind]||0)+'</strong></div>').join("")+
+    '</div><section class="panel"><div class="section-head"><h2>'+categories[chosen]+'</h2><button class="secondary" data-refresh>刷新</button></div><div class="admin-table"><table>'+
+    '<thead><tr><th>标题</th><th>类型</th><th>状态</th><th>详情</th><th>操作</th></tr></thead><tbody>'+
+    records.map(record=>'<tr><td>'+esc(record.title)+'</td><td>'+esc(categories[record.kind]||record.kind)+'</td><td><span class="chip">'+esc(statuses[record.status]||record.status)+'</span></td><td>'+details(record)+'</td><td>'+step(record)+'</td></tr>').join("")+seeds+
+    '</tbody></table></div>'+(!records.length&&!seeds?'<p>暂无记录。</p>':'')+'<p id="admin-error" role="status"></p></section>';
+}
+function login(message) {
+  signout.hidden=true; links.innerHTML="";
+  body.innerHTML='<div class="panel admin-login"><h2>管理员登录</h2><form id="login"><label class="field">管理密钥<input name="token" type="password" autocomplete="current-password" required></label><button class="btn">登录</button><p role="status">'+esc(message)+'</p></form></div>';
+}
+async function refresh() {data=await api("/api/admin");signout.hidden=false;render();}
+document.addEventListener("submit",async event=>{
+  if(event.target.id!=="login")return;
+  event.preventDefault();
+  try {await api("/api/admin/login",Object.fromEntries(new FormData(event.target)));await refresh();}
+  catch(error){login(error.message);}
+});
+document.addEventListener("click",async event=>{
+  const button=event.target.closest("button");if(!button)return;
+  const d=button.dataset;
+  try {
+    if(button===signout){await api("/api/admin/logout",{});login("");}
+    if("tab" in d){chosen=d.tab;render();}
+    if("refresh" in d)await refresh();
+    if(d.id){button.disabled=true;await api("/api/admin/moderate",{id:d.id,kind:d.kind,status:d.status});await refresh();}
+  }catch(error){const status=document.querySelector("#admin-error");if(status)status.textContent=error.message;else login(error.message);}
+});
+refresh().catch(()=>login(""));
