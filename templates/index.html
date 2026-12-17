@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f7f2ef">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>酒搭 · Deepdrink</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/atlas.css">
+  <script src="/static/atlas.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="top glass"><div class="top-inner">
+    <a class="brand" href="#home"><span class="brand-mark">酒</span><span>酒搭<small>DEEPDRINK</small></span></a>
+    <button class="location" data-go="map">⌖ 成都</button>
+    <div class="top-actions"><button class="icon-button" data-go="invite" aria-label="扫码分享" data-icon="qr"></button><button class="avatar" data-go="mine" aria-label="我的">搭</button></div>
+  </div></header>
+  <main id="app" class="shell" aria-live="polite"><p class="panel">正在载入酒搭…</p></main>
+  <nav id="dock" class="dock glass" aria-label="主导航"></nav>
+  <dialog id="modal" class="glass"><form method="dialog" class="dialog-head"><strong id="dialog-title"></strong><button class="icon-button" aria-label="关闭">×</button></form><div id="dialog-body"></div></dialog>
+  <div role="status" id="toast"></div>
+</body>
+</html>
