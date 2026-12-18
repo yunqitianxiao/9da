@@ -1,7 +1,7 @@
 "use strict";
 const body=document.querySelector("#admin-body"), links=document.querySelector("#admin-links"), signout=document.querySelector("#signout");
 const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const categories={"":"运营总览",event:"组局活动",merchant:"商户入驻",post:"广场内容",support:"互助社区",guard:"护卫队",feedback:"组局反馈",review:"搭友评价",join:"报名记录",vip:"会员意向",recharge:"充值演示"};
+const categories={"":"运营总览",event:"组局活动",merchant:"商户入驻",post:"广场内容",support:"互助社区",guard:"护卫队",feedback:"组局反馈",review:"搭友评价",tasting:"品鉴评论",join:"报名记录",vip:"会员意向",recharge:"充值演示"};
 const statuses={active:"公开",pending:"待审核",approved:"已通过",rejected:"未通过",resolved:"已处理",hidden:"已隐藏",cancelled:"已取消",demo:"演示登记"};
 let data, chosen="";
 async function api(path, payload) {
@@ -13,14 +13,14 @@ async function api(path, payload) {
 function step(record) {
   const options={merchant:[["approved","通过"],["rejected","拒绝"]],guard:[["resolved","已处理"],["rejected","驳回"]],
     feedback:[["resolved","已处理"],["rejected","驳回"]],review:[["approved","通过"],["rejected","拒绝"]],
-    event:[["active","恢复"],["hidden","隐藏"]],post:[["active","恢复"],["hidden","隐藏"]],support:[["active","恢复"],["hidden","隐藏"]]};
+    tasting:[["active","恢复"],["hidden","隐藏"]],event:[["active","恢复"],["hidden","隐藏"]],post:[["active","恢复"],["hidden","隐藏"]],support:[["active","恢复"],["hidden","隐藏"]]};
   return (options[record.kind]||[]).filter(([id])=>id!==record.status).map(([id,label])=>'<button class="tag" data-id="'+esc(record.id)+'" data-kind="'+esc(record.kind)+'" data-status="'+id+'">'+label+'</button>').join(" ");
 }
 function render() {
   document.body.classList.remove("signed-out");
   links.innerHTML=Object.entries(categories).map(([key,label])=>'<button data-tab="'+key+'" class="'+(key===chosen?"active":"")+'">'+label+'</button>').join("");
   const records=data.items.filter(record=>!chosen || chosen===record.kind);
-  const details=record=>[record.body.location,record.body.when,record.body.venue,record.body.contact,record.body.detail,record.body.yuan&&"¥"+record.body.yuan].filter(Boolean).map(esc).join(" · ");
+  const details=record=>[record.body.location,record.body.when,record.body.venue,record.body.contact,record.body.name,record.body.detail,record.body.yuan&&"¥"+record.body.yuan].filter(Boolean).map(esc).join(" · ");
   const seeds=chosen==="event"?data.seeded.map(record=>'<tr><td>'+esc(record.title)+'</td><td>示例组局</td><td>示例</td><td>'+esc(record.location)+'</td><td>—</td></tr>').join(""):"";
   body.innerHTML='<div class="admin-summary">'+["event","merchant","join","guard"].map(kind=>'<div class="panel"><small>'+categories[kind]+'</small><strong>'+(data.counts[kind]||0)+'</strong></div>').join("")+
     '</div><section class="panel"><div class="section-head"><h2>'+categories[chosen]+'</h2><button class="secondary" data-refresh>刷新</button></div><div class="admin-table"><table>'+

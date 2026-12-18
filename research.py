@@ -15,6 +15,8 @@ DATASET_ROOT = Path(os.environ.get("JIUDA_DRUNK_DATASET", Path.home() / "下载"
 TREES_DIR = ROOT / "dif-trees-v2"
 PULSE_ENABLED = os.environ.get("JIUDA_FACEPHYS_AUTHORIZED", "1") != "0"
 
+MIN_DRUNK_SCORE = 0.90
+
 EXPECTED_ARCHIVES = (
     "open_chunks.zip",
     "open_chunks2.zip",
@@ -102,9 +104,10 @@ def load_dataset_index():
 
 
 def _format_prediction(score, threshold, bpm, peak_share, features, model_name, mode, pulse_quality):
+    threshold = max(float(threshold), MIN_DRUNK_SCORE)
     drunk_like = bool(score >= threshold)
     return {
-        "label": "画面更像醉酒样本" if drunk_like else "画面更像清醒样本",
+        "label": "画面更像醉酒样本" if drunk_like else "未达到醉酒倾向阈值",
         "drunk_like": drunk_like,
         "score": round(float(score), 4),
         "threshold": round(float(threshold), 4),
@@ -133,13 +136,13 @@ def predict_fusion_source(source_id):
     row = ds["matrix"][entry["index"]]
     bundle = pipe["fusion_bundle"]
     _, score = pipe["tree_predict"](bundle, row)
-    threshold = float(bundle["threshold"])
+    threshold = max(float(bundle["threshold"]), MIN_DRUNK_SCORE)
     drunk_like = bool(score >= threshold)
     return {
         "source_id": source_id,
         "partition": entry["partition"],
         "true_label": "醉酒样本 (drunk)" if entry["label"] == 1 else "清醒样本 (sober)",
-        "label": "画面更像醉酒样本" if drunk_like else "画面更像清醒样本",
+        "label": "画面更像醉酒样本" if drunk_like else "未达到醉酒倾向阈值",
         "drunk_like": drunk_like,
         "score": round(float(score), 4),
         "threshold": round(threshold, 4),
@@ -301,6 +304,7 @@ class _StreamSession:
     def reset(self):
         self.samples = []
         self.wave = []
+        self.capture_times = []
         self.state = self.initial_state
         self.box = None
         self.miss_count = 0
@@ -340,7 +344,7 @@ def stop_stream(session_id):
         _STREAM_SESSIONS.pop(session_id, None)
 
 
-def push_stream_frames(session_id, frame_bytes_list):
+def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
     with _STREAM_LOCK:
         _cleanup_streams()
         sess = _STREAM_SESSIONS.get(session_id)
@@ -353,15 +357,23 @@ def push_stream_frames(session_id, frame_bytes_list):
     np = pipe["np"]
     fps = int(pipe["FPS"])
     target_frames = int(pipe["FRAMES"])
-    dt = np.float32(1.0 / fps)
-
     with sess.lock:
         sess.last_active = time.monotonic()
         face_detected = False
         norm_box = None
         status_msg = "请正对镜头保持稳定"
 
-        for raw in frame_bytes_list:
+        for index, raw in enumerate(frame_bytes_list):
+            stamp = capture_times[index] if index < len(capture_times) else None
+            previous = sess.capture_times[-1] if sess.capture_times else None
+            if stamp is None:
+                stamp = previous + 1 / fps if previous is not None else 0.0
+            elif previous is not None and stamp <= previous:
+                continue
+            elif previous is not None and stamp - previous > 0.5:
+                sess.reset()
+                previous = None
+            dt = np.float32(stamp - previous if previous is not None else 1 / fps)
             if not raw:
                 continue
             buf = np.frombuffer(raw, dtype=np.uint8)
@@ -401,9 +413,11 @@ def push_stream_frames(session_id, frame_bytes_list):
             sess.state = next_state
             sess.samples.append((rgb, redness))
             sess.wave.append(float(val))
+            sess.capture_times.append(stamp)
             if len(sess.samples) > target_frames:
                 sess.samples = sess.samples[-target_frames:]
                 sess.wave = sess.wave[-target_frames:]
+                sess.capture_times = sess.capture_times[-target_frames:]
             sess.miss_count = 0
             sess.frames_since_infer += 1
             face_detected = True
@@ -421,7 +435,12 @@ def push_stream_frames(session_id, frame_bytes_list):
         if len(sess.wave) >= 45:
             wave_arr = np.asarray(sess.wave, dtype=np.float64)
             if np.isfinite(wave_arr).all():
-                bpm, share = pipe["pulse_peak"](wave_arr, fps)
+                times = np.asarray(sess.capture_times, dtype=np.float64)
+                duration = times[-1] - times[0]
+                if duration >= 5.0:
+                    grid = np.linspace(times[0], times[-1], len(times))
+                    uniform_wave = np.interp(grid, times, wave_arr)
+                    bpm, share = pipe["pulse_peak"](uniform_wave, (len(times) - 1) / duration)
 
         if n_frames >= target_frames and (sess.last_result is None or sess.frames_since_infer >= 30):
             faces, redness_list = zip(*sess.samples)
@@ -460,7 +479,7 @@ def push_stream_frames(session_id, frame_bytes_list):
             "frames": n_frames,
             "target_frames": target_frames,
             "progress": min(100, round(n_frames / target_frames * 100)),
-            "live_bpm": round(float(bpm), 1) if bpm is not None and math.isfinite(bpm) else None,
+            "live_bpm": round(float(bpm), 1) if bpm is not None and math.isfinite(bpm) and share >= 0.45 else None,
             "pulse_peak_share": round(float(share), 4) if share is not None and math.isfinite(share) else None,
             "wave_tail": [round(float(v), 4) for v in sess.wave[-60:] if math.isfinite(v)],
             "message": status_msg,

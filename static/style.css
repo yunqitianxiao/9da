@@ -496,6 +496,8 @@ form[data-form=city-custom] .btn { width: 100%; margin-top: 0; }
 .call-hud { position: absolute; inset: 14px 14px auto; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .call-pill { font-size: .8rem; font-weight: 650; padding: 5px 13px; background: #24141fbb; border: 1px solid #fff4; border-radius: 24px; }
 .call-pill.live { background: var(--wine); }
+.face-mask { position: absolute; z-index: 1; pointer-events: none; border: 2px solid #ffddab; border-radius: 46%; box-shadow: 0 0 0 100vmax #200e1666; }
+.call-stage:has(.face-mask:not([hidden])) .call-guide { visibility: hidden; }
 .call-wave { position: absolute; inset: auto 14px 14px; z-index: 2; width: calc(100% - 28px); height: 48px; border-radius: 12px; background: #24141fa8; border: 1px solid #fff3; backdrop-filter: blur(4px); }
 .call-wave[hidden] { display: none !important; }
 .call-guide { position: absolute; height: 60%; aspect-ratio: 3/4; border: 2px dashed #ffddab99; border-radius: 50%; z-index: 1; }
@@ -679,4 +681,71 @@ form[data-form=city-custom] .btn { width: 100%; margin-top: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+/* Shared editorial typography and glass controls. */
+:root {
+  --sans: "HarmonyOS Sans SC", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  font-family: var(--sans);
+}
+h1, h2, h3, .brand strong, .drink-main strong {
+  font-family: var(--serif);
+  font-weight: 700;
+  letter-spacing: .035em;
+}
+.eyebrow { letter-spacing: .17em; }
+:is(.btn, .secondary, .tag, .navbtn):active {
+  box-shadow: inset 0 0 0 100vmax #9d746222;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.btn, .secondary, .tag, .navbtn):active {
+    animation: glass-press .45s ease-out;
+  }
+  @keyframes glass-press {
+    from { box-shadow: inset 0 0 0 0 #caa48370; }
+    to { box-shadow: inset 0 0 0 36px #caa48300; }
+  }
+}
+
+.culture-cover {
+  color: #25372f;
+  background: linear-gradient(120deg, #e4eee4, #f8f5eb);
+  border: 1px solid #dbe6da;
+}
+.culture-cover::before { content: none; }
+.culture-cover p { color: #465a50; max-width: 100%; }
+.culture-cover .btn { color: #fff; background: #315b4e; }
+.culture-cover .btn:hover { background: #254639; }
+.culture-cover .secondary { color: #294a3c; background: #ffffffaa; border-color: #c6dace; }
+.culture-cover .secondary:hover { color: #294a3c; background: #fff; border-color: #adc7b7; }
+.knowledge-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.knowledge-card {
+  display: grid;
+  grid-template-columns: minmax(0, 38%) minmax(0, 1fr);
+  min-height: 220px;
+  overflow: hidden;
+  background: #fffefa;
+  border: 1px solid #e2e7de;
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+}
+.knowledge-card > img { width: 100%; height: 100%; object-fit: cover; }
+.knowledge-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: clamp(12px, 2vw, 22px); }
+.knowledge-copy h3 { color: #263a31; font-size: clamp(1.05rem, 2vw, 1.45rem); }
+.knowledge-copy small, .knowledge-copy .plain { color: #3c6050; }
+.knowledge-copy .plain { margin-top: auto; padding-block: 8px; }
+.knowledge-flavor { font-weight: 650; font-size: .87rem; color: #465d4e; }
+.knowledge-note { font-size: .84rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.tasting-panel { display: grid; gap: 14px; }
+.tasting-comment { border-block-end: 1px solid var(--line); padding: 12px 0; }
+.tasting-comment header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .75rem; }
+.tasting-comment p { white-space: pre-wrap; }
+.tasting-confirm { display: flex; align-items: center; gap: .5rem; margin-bottom: 12px; }
+.tasting-confirm input { width: auto; min-height: auto; }
+@media (max-width: 730px) {
+  .knowledge-grid { grid-template-columns: 1fr; gap: 12px; }
+  .knowledge-card { min-height: 192px; }
+  .drink-detail { grid-template-columns: minmax(0, 38%) minmax(0, 1fr); }
+  .drink-detail img { height: 100%; object-fit: cover; }
+  .drink-detail > div { padding: 14px; }
 }

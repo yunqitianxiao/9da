@@ -352,26 +352,36 @@ function culture(food = false) {
   const kinds = ["全部", ...new Set(state.drinks.map(drink => drink.kind))];
   const list = state.drinks.filter(drink => catalogFilter === "全部" || drink.kind === catalogFilter);
   return `<section class="culture-cover">
-      <div class="eyebrow">TASTE &amp; CULTURE</div>
+
       <h1>${food ? "餐酒风味搭配" : "酒文化百科"}</h1>
-      <p>${food ? "从一道菜开始，挑一杯合适的饮品。" : `从 ${state.drinks.length} 款饮品出发，探索风味、产地与搭餐。`}</p>
+      <p>${food ? "从一道菜开始，挑一杯合适的饮品。" : `从 ${state.drinks.length} 款饮品出发，了解产地、酿造工艺、风味与搭餐。`}</p>
       <div class="button-row">
         <button type="button" data-go="graph" class="btn">${icon("network")}风味知识图谱</button>
         ${btn("AI 酒饮推荐", "recommend", "secondary")}
       </div>
     </section>
     <section class="section">
-      ${head(food ? "搭餐建议" : "风味酒单", `<button type="button" class="plain" data-go="${food ? "culture" : "food"}">${food ? "返回酒单" : "餐酒搭配"}${icon("next")}</button>`)}
+      ${head(food ? "搭餐建议" : "饮品图鉴", `<button type="button" class="plain" data-go="${food ? "culture" : "food"}">${food ? "返回酒单" : "餐酒搭配"}${icon("next")}</button>`)}
       <div class="tabbar" role="group" aria-label="按工艺筛选">
         ${kinds.map(kind => `<button type="button" class="tag ${kind === catalogFilter ? "active" : ""}" aria-pressed="${kind === catalogFilter}" data-kind="${esc(kind)}">${esc(kind)}</button>`).join("")}
       </div>
-      <div class="catalog">${list.map(drink => drinkCard(drink, food)).join("")}</div>
+      <div class="knowledge-grid">${list.map(drink => `<article class="knowledge-card">
+        <img src="${art(drink.id)}" alt="${esc(drink.name)}" loading="lazy">
+        <div class="knowledge-copy">
+          <small>${esc(drink.kind)} · ${esc(drink.place)}</small>
+          <h3>${esc(drink.name)}</h3>
+          <p class="knowledge-flavor">${esc(drink.flavor)}</p>
+          <p class="knowledge-note">${esc(food ? drink.food : drink.story)}</p>
+          <button class="plain" type="button" data-go="drink/${esc(drink.id)}">查看详情${icon("next")}</button>
+        </div>
+      </article>`).join("")}</div>
     </section>`;
 }
 
 function drinkDetail(id) {
   const drink = state.drinks.find(row => row.id === id);
   if (!drink) return culture();
+  const posted = mine("tasting", null).some(row => row.body.target === id);
   return `<button type="button" class="plain return" data-go="culture">${icon("back")}返回酒文化</button>
     <article class="panel drink-detail">
       <img src="${art(id)}" alt="${esc(drink.name)}">
@@ -383,7 +393,31 @@ function drinkDetail(id) {
         <h3>餐酒搭配</h3><p>${esc(drink.food)}</p>
         <div class="button-row">${btn("在图谱中查看", "graph/" + id, "btn") + btn("AI 酒饮推荐", "recommend")}</div>
       </div>
-    </article>`;
+    </article>
+    <section class="section panel tasting-panel">
+      <h2>品鉴评论</h2>
+      <div id="tasting-comments" data-drink="${esc(id)}" aria-live="polite"><p class="muted">正在读取评论…</p></div>
+      ${posted ? '<p class="muted">你已发表品鉴评论。</p>' : form("tasting",
+        '<input type="hidden" name="target" value="' + esc(id) + '">' +
+        input("公开昵称", "name", 'maxlength="22"') +
+        '<label class="field">品鉴感受<textarea name="detail" required maxlength="500" rows="3"></textarea></label>' +
+        '<label class="tasting-confirm"><input type="checkbox" name="tasted" value="1" required> 我喝过这款饮品</label>',
+        "发表评论")}
+    </section>`;
+}
+
+async function loadDrinkComments() {
+  const list = $("#tasting-comments", app);
+  if (!list) return;
+  try {
+    const {comments} = await api("/api/drinks/" + encodeURIComponent(list.dataset.drink) + "/comments");
+    list.innerHTML = comments.map(({body, created}) => `<article class="tasting-comment">
+      <header><strong>${esc(body.name)}</strong> <small>${esc(new Date(created * 1000).toLocaleDateString("zh-CN"))}</small></header>
+      <p>${esc(body.detail)}</p>
+    </article>`).join("") || '<p class="muted">还没有品鉴评论。</p>';
+  } catch {
+    list.textContent = "暂时无法读取评论，请刷新后重试。";
+  }
 }
 
 function recommend() {
@@ -629,7 +663,7 @@ function observe() {
   setTimeout(ensureResearchMeta, 0);
   const canLive = Boolean(navigator.mediaDevices?.getUserMedia);
   const httpWarn = !canLive && location.protocol === "http:" && !["localhost", "127.0.0.1"].includes(location.hostname);
-  return heading("实时微醺检测", "打开前置摄像头实时流式提取清华微面 FacePhys rPPG 脉搏与 RGB 特征，约 3 秒显示实时心率、12 秒出 GBDT 评估并持续刷新。结果仅供研究参考，不能用来判断能否驾驶。", "rPPG · LIVE STREAM") +
+  return heading("实时微醺检测", "打开前置摄像头实时流式提取清华微面 FacePhys rPPG 脉搏与 RGB 特征，信号稳定后显示实时心率，随后持续更新 GBDT 评估。结果仅供研究参考，不能用来判断能否驾驶。", "rPPG · LIVE STREAM") +
     '<div class="panel">' +
       '<div class="call-stage">' +
         '<div class="call-hud">' +
@@ -639,6 +673,7 @@ function observe() {
         '</div>' +
         '<div class="call-guide" aria-hidden="true"></div>' +
         '<video id="preview" autoplay playsinline muted hidden></video>' +
+        '<div id="face-mask" class="face-mask" aria-hidden="true" hidden></div>' +
         '<canvas id="call-wave" class="call-wave" width="320" height="48" hidden></canvas>' +
         '<div id="call-placeholder" class="call-placeholder"><strong>前置摄像头实时待命</strong><br>点击下方「开始实时微醺检测」，正对镜头保持光线均匀，无需录完再等上传</div>' +
       '</div>' +
@@ -798,6 +833,7 @@ function render() {
   document.body.dataset.page = page;
   app.innerHTML = views[page](id);
   if (page === "graph") updateAtlas();
+  if (page === "drink") loadDrinkComments();
 
   const activeTag = $(".tabbar .active", app);
   if (activeTag && activeTag.parentElement.scrollWidth > activeTag.parentElement.clientWidth) {
@@ -870,6 +906,8 @@ function stopLiveObserve(keepResult = true) {
   const preview = $("#preview"), placeholder = $("#call-placeholder"), statusEl = $("#call-status"), wave = $("#call-wave"), btnEl = $("[data-record]");
   if (preview) { preview.srcObject = null; preview.hidden = true; }
   if (wave) wave.hidden = true;
+  const faceMask = $("#face-mask");
+  if (faceMask) faceMask.hidden = true;
   if (placeholder) {
     placeholder.hidden = false;
     placeholder.innerHTML = keepResult && $("#call-result")?.innerHTML
@@ -948,13 +986,18 @@ async function record(button) {
     button.disabled = false;
     button.textContent = "停止实时检测";
     if (statusEl) statusEl.textContent = "实时检测中";
-    note.textContent = "已开启实时流式检测：约 3 秒出现心率波形，12 秒输出 GBDT 结果并持续刷新…";
+    note.textContent = "已开启实时流式检测：信号稳定后显示心率，采集足够帧后输出 GBDT 结果并持续刷新…";
 
+    const faceMask = $("#face-mask");
+    let lastVideoTime = -1;
     ctxState.captureTimer = setInterval(() => {
       if (ctxState.stopped || !preview.videoWidth || ctxState.queue.length >= 24) return;
+      if (preview.currentTime === lastVideoTime) return;
+      lastVideoTime = preview.currentTime;
+      const timestamp = Math.round(performance.now());
       octx.drawImage(preview, 0, 0, offscreen.width, offscreen.height);
       offscreen.toBlob(blob => {
-        if (blob && !ctxState.stopped && ctxState.queue.length < 30) ctxState.queue.push(blob);
+        if (blob && !ctxState.stopped && ctxState.queue.length < 30) ctxState.queue.push({blob, timestamp});
       }, "image/jpeg", 0.72);
     }, Math.round(1000 / fps));
 
@@ -965,9 +1008,23 @@ async function record(button) {
       try {
         const fd = new FormData();
         fd.append("session_id", sessionId);
-        batch.forEach((blob, idx) => fd.append("frames", blob, `f${idx}.jpg`));
+        batch.sort((a, b) => a.timestamp - b.timestamp);
+        batch.forEach(({blob, timestamp}) => fd.append("frames", blob, `t${timestamp}.jpg`));
         const resp = await api("/api/research/stream/push", fd, "file");
         if (ctxState.stopped) return;
+        if (faceMask) {
+          faceMask.hidden = !resp.face_detected || !resp.face_box;
+          if (!faceMask.hidden) {
+            const [x, y, w, h] = resp.face_box;
+            const scale = Math.max(preview.clientWidth / preview.videoWidth, preview.clientHeight / preview.videoHeight);
+            const width = preview.videoWidth * scale;
+            const height = preview.videoHeight * scale;
+            faceMask.style.left = `${(preview.clientWidth - width) / 2 + (1 - x - w) * width}px`;
+            faceMask.style.top = `${(preview.clientHeight - height) / 2 + y * height}px`;
+            faceMask.style.width = `${w * width}px`;
+            faceMask.style.height = `${h * height}px`;
+          }
+        }
         const sec = (resp.frames / fps).toFixed(1);
         const targetSec = Math.round(targetFrames / fps);
         if (timerEl) timerEl.textContent = `${resp.progress}% · ${sec}/${targetSec}s`;
@@ -1118,10 +1175,11 @@ function showAppDownloads() {
   const ios = state?.ios_package
     ? '<a class="btn" href="/download/jiuda.ipa" download="jiuda.ipa">下载 iOS IPA</a>'
     : '<p>iOS IPA 等待签名。你可以继续在 Safari 使用，或添加到主屏幕。</p>';
-  showDialog(isIOS ? "下载酒搭 iOS 版" : /Android/i.test(navigator.userAgent) ? "下载酒搭 Android 版" : "下载酒搭", `
+  const androidDevice = /Android/i.test(navigator.userAgent);
+  showDialog(isIOS ? "下载酒搭 iOS 版" : androidDevice ? "下载酒搭 Android 版" : "下载酒搭", `
     <div class="stack">
-      ${isIOS ? ios + android : android + ios}
-      <a class="secondary" href="/download/jiuda-ios.mobileconfig">下载 iOS 主屏幕描述文件</a>
+      ${isIOS ? ios : androidDevice ? android : android + ios}
+      ${androidDevice ? "" : '<a class="secondary" href="/download/jiuda-ios.mobileconfig">下载 iOS 主屏幕描述文件</a>'}
     </div>
   `);
 }

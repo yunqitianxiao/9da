@@ -284,6 +284,19 @@ def number(data, key, low, high):
     return value
 
 
+@app.get("/api/drinks/<drink_id>/comments")
+def drink_comments(drink_id):
+    if not any(drink["id"] == drink_id for drink in DRINKS):
+        abort(404)
+    with db() as con:
+        rows = con.execute(
+            "SELECT id, body, created FROM items WHERE kind='tasting' AND status='active' "
+            "AND json_extract(body, '$.target')=? ORDER BY created DESC LIMIT 50",
+            (drink_id,),
+        )
+        return jsonify(comments=[item(row) for row in rows])
+
+
 @app.post("/api/action/<action>")
 def action(action):
     data = request.get_json(silent=True)
@@ -343,6 +356,21 @@ def action(action):
                                          "AND json_extract(body, '$.target')=?", (target,)).fetchone()[0]
                     if joined >= event["seats"]:
                         raise ValueError("这场组局已满。")
+            elif action == "tasting":
+                target = field(data, "target", 60)
+                drink = next((row for row in DRINKS if row["id"] == target), None)
+                if drink is None or data.get("tasted") != "1":
+                    raise ValueError("请选择饮品，并确认你喝过这款饮品。")
+                title, status = drink["name"], "active"
+                body = dict(target=target, name=field(data, "name", 22),
+                            detail=field(data, "detail", 500))
+                previous = con.execute(
+                    "SELECT id FROM items WHERE owner=? AND kind='tasting' "
+                    "AND json_extract(body, '$.target')=?",
+                    (owner, target),
+                ).fetchone()
+                if previous:
+                    raise ValueError("你已为这款饮品发表过品鉴评论。")
             elif action == "review":
                 target = field(data, "target", 50)
                 profile = con.execute("SELECT * FROM items WHERE id=? AND owner!=? "
@@ -434,7 +462,7 @@ def logout():
 @app.get("/api/admin")
 @require_admin
 def admin_state():
-    allowed = {"event", "post", "support", "merchant", "guard", "feedback", "review", "join", "vip", "recharge"}
+    allowed = {"event", "post", "support", "merchant", "guard", "feedback", "review", "tasting", "join", "vip", "recharge"}
     with db() as con:
         counts = dict(con.execute("SELECT kind, count(*) FROM items GROUP BY kind"))
         rows = [public(row) for kind in allowed for row in entries(con, kind=kind)]
@@ -453,7 +481,7 @@ def moderate():
         abort(400)
     choices = {"merchant": {"approved", "rejected"}, "guard": {"resolved", "rejected"},
                "feedback": {"resolved", "rejected"}, "review": {"approved", "rejected"}, "post": {"active", "hidden"},
-               "support": {"active", "hidden"}, "event": {"active", "hidden"}}
+               "support": {"active", "hidden"}, "tasting": {"active", "hidden"}, "event": {"active", "hidden"}}
     if status not in choices.get(kind, set()):
         abort(400)
     with db() as con:
@@ -545,11 +573,14 @@ def research_stream_push():
         return jsonify(error="此入口尚未启用完整的脉搏分析。"), 503
     session_id = request.form.get("session_id")
     frame_bytes = []
+    capture_times = []
     if session_id:
         for file in request.files.getlist("frames"):
             raw = file.read()
             if raw:
                 frame_bytes.append(raw)
+                stamp = re.fullmatch(r"t(\d{1,12})\.jpg", file.filename or "")
+                capture_times.append(int(stamp[1]) / 1000 if stamp else None)
     else:
         data = request.get_json(silent=True) or {}
         session_id = data.get("session_id")
@@ -568,7 +599,7 @@ def research_stream_push():
     if len(frame_bytes) > 45:
         frame_bytes = frame_bytes[:45]
     try:
-        return jsonify(push_stream_frames(session_id, frame_bytes))
+        return jsonify(push_stream_frames(session_id, frame_bytes, capture_times[:len(frame_bytes)]))
     except ValueError as error:
         return jsonify(error=str(error)), 422
     except Exception:

@@ -2,11 +2,11 @@
 
 手机端和电脑管理端共用 Flask + SQLite。首页 /，后台 /admin。
 
-## Android 1.9
+## Android 1.6
 
-当前 Android 源码版本为 1.9，可下载 [jiuda-v1.9.apk](jiuda-v1.9.apk)。客户端固定连接云服务器并加载网页，连接失败时可以重试。
+安装包为 [jiuda-v1.9.apk](jiuda-v1.9.apk)，沿用旧版调试签名。客户端从服务器加载首页和脚本，客户端固定连接云服务器，连接失败时可以重试。更新线上网页需要单独部署。
 
-本次构建使用 Gradle 9.6、Android Studio 自带的 JBR 25 和 Android SDK 36。在 `android/` 目录运行 `gradle assembleDebug lintDebug`。构建输出 `android/build/outputs/apk/debug/jiuda-android-debug.apk`。将构建结果保存为项目根目录下的 `jiuda-v1.9.apk`，即可通过网页下载。前端更新随网站部署生效。
+本次构建使用 Gradle 9.6、Android Studio 自带的 JBR 25 和 Android SDK 36。在 `android/` 目录运行 `gradle assembleDebug lintDebug`。构建会从 `templates/index.html` 和 `static/` 同步客户端资源，输出 `android/build/outputs/apk/debug/jiuda-android-debug.apk`。前端改动需要重新打包才能在已安装的客户端生效。浏览器下载取根目录下的版本包。
 
 桌面图标使用分层矢量图，支持系统主题单色图标。可查看[图标与 Android 界面](design/jiuda-v1.6.png)、[电脑首页](design/desktop.png)和[素材说明](design/素材说明.md)。
 
