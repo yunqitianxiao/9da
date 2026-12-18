@@ -102,6 +102,49 @@ def public(record):
     return {key: value for key, value in record.items() if key != "owner"}
 
 
+def profile_for_owner(con, owner):
+    return con.execute(
+        "SELECT * FROM items WHERE owner=? AND kind='profile' AND status='active' ORDER BY created DESC LIMIT 1",
+        (owner,),
+    ).fetchone()
+
+
+def profile_owner(con, profile_id):
+    row = con.execute(
+        "SELECT owner FROM items WHERE id=? AND kind='profile' AND status='active'", (profile_id,)
+    ).fetchone()
+    return row["owner"] if row else None
+
+
+def friend_state(con, owner):
+    own = profile_for_owner(con, owner)
+    own_id = own["id"] if own else None
+    if not own_id:
+        return [], [], []
+    accepted = con.execute(
+        "SELECT * FROM items WHERE kind='friend' AND status='active' "
+        "AND (json_extract(body,'$.from_profile')=? OR json_extract(body,'$.to_profile')=?) "
+        "ORDER BY created DESC",
+        (own_id, own_id),
+    ).fetchall()
+    friend_ids = []
+    for row in accepted:
+        body = json.loads(row["body"])
+        other = body.get("to_profile") if body.get("from_profile") == own_id else body.get("from_profile")
+        if other and other not in friend_ids:
+            friend_ids.append(other)
+    incoming = con.execute(
+        "SELECT * FROM items WHERE kind='friend_request' AND status='pending' "
+        "AND json_extract(body,'$.target')=? ORDER BY created DESC",
+        (own_id,),
+    ).fetchall()
+    outgoing = con.execute(
+        "SELECT * FROM items WHERE owner=? AND kind='friend_request' AND status='pending' "
+        "ORDER BY created DESC", (owner,),
+    ).fetchall()
+    return friend_ids, [item(row) for row in incoming], [item(row) for row in outgoing]
+
+
 def require_admin(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
@@ -220,16 +263,23 @@ def download_ios_webclip():
 
 @app.get("/qr.png")
 def qr_code():
-    import cv2
     base = PUBLIC_URL or request.host_url.rstrip("/")
     value = base + "/"
     invite = request.args.get("invite", "")
     if re.fullmatch(r"[A-Za-z0-9_-]{1,50}", invite):
         value += "?invite=" + invite
-    matrix = cv2.QRCodeEncoder_create().encode(value)
-    matrix = cv2.copyMakeBorder(matrix, 3, 3, 3, 3, cv2.BORDER_CONSTANT, value=255)
-    matrix = cv2.resize(matrix, None, fx=8, fy=8, interpolation=cv2.INTER_NEAREST)
-    return Response(cv2.imencode(".png", matrix)[1].tobytes(), mimetype="image/png")
+    friend = request.args.get("friend", "")
+    if re.fullmatch(r"[A-Za-z0-9_-]{20,50}", friend):
+        value += "?friend=" + friend
+    try:
+        import qrcode
+        from io import BytesIO
+        image = qrcode.make(value)
+        output = BytesIO()
+        image.save(output, format="PNG")
+        return Response(output.getvalue(), mimetype="image/png")
+    except ImportError:
+        return jsonify(error="二维码依赖未安装。"), 503
 
 
 @app.get("/api/state")
@@ -243,8 +293,11 @@ def state():
         mine = entries(con, owner=owner)
         profiles = entries(con, kind="profile", status="active")
         reviews = entries(con, kind="review", status="approved")
+        own_profile_ids = {p["id"] for p in profiles if p["owner"] == owner}
         incoming = [public(r) for r in entries(con, kind="match", status="active")
-                    if r["body"].get("target") in {p["id"] for p in profiles if p["owner"] == owner}]
+                    if r["body"].get("target") in own_profile_ids]
+        friend_ids, friend_requests, outgoing_requests = friend_state(con, owner)
+        notifications = entries(con, owner=owner, kind="notification", status="active")
         totals = dict(con.execute("SELECT json_extract(body, '$.target'), count(*) FROM items "
                                   "WHERE kind='join' AND status='active' GROUP BY 1"))
     def profile_stats(profile):
@@ -264,6 +317,9 @@ def state():
         merchants=[{"name": row["title"], "venue": row["body"]["venue"],
                     "style": row["body"]["detail"]} for row in merchants],
         mine=list(map(public, mine)), totals=totals, invite=owner[:10],
+        friend_ids=friend_ids, friend_requests=friend_requests,
+        outgoing_friend_requests=outgoing_requests,
+        notifications=list(map(public, notifications)),
         pulse=pulse_available(), delivery=bool(WEBHOOK), ios_package=(ROOT / "jiuda.ipa").is_file(), share=PUBLIC_URL or request.host_url.rstrip("/"))
 
 
@@ -321,7 +377,7 @@ def action(action):
                     con.execute("UPDATE items SET title=?,body=? WHERE id=?",
                                 (title, json.dumps(body, ensure_ascii=False), prior[0]["id"]))
                     return jsonify(message="资料已更新。")
-            elif action in {"join", "follow", "coupon", "match"}:
+            elif action in {"join", "follow", "coupon", "match", "friend_request", "friend_remove"}:
                 title = target = field(data, "target", 60)
                 body, status = {"target": target}, "active"
                 if action == "join":
@@ -332,18 +388,80 @@ def action(action):
                             raise ValueError("组局已下架。")
                         event = item(row)["body"] | {"title": row["title"]}
                     title = event["title"]
-                elif action in {"follow", "match"}:
+                elif action in {"follow", "match", "friend_request", "friend_remove"}:
                     person = next((row for row in PEOPLE if row["id"] == target), None)
                     profile = con.execute("SELECT * FROM items WHERE id=? AND owner!=? "
                                           "AND kind='profile' AND status='active'", (target, owner)).fetchone()
                     if not person and profile is None:
                         raise ValueError("搭友不存在。")
                     title = person["name"] if person else profile["title"]
+                    if action in {"friend_request", "friend_remove"} and profile is None:
+                        if person is not None:
+                            if action == "friend_request":
+                                return jsonify(message="这是演示搭友，已直接加入好友。")
+                            raise ValueError("该搭友没有可管理的好友关系。")
+                        raise ValueError("搭友不存在。")
                     if action == "match":
                         sender = entries(con, owner=owner, kind="profile", status="active")
                         if not sender:
                             raise ValueError("请先在「我的」发布搭友资料。")
                         body["sender"] = sender[0]["title"]
+                    elif action == "friend_request":
+                        sender = profile_for_owner(con, owner)
+                        if sender is None:
+                            raise ValueError("请先在「我的」发布搭友资料。")
+                        existing = con.execute(
+                            "SELECT id,status FROM items WHERE owner=? AND kind='friend_request' "
+                            "AND json_extract(body,'$.target')=? AND status IN ('pending','accepted')",
+                            (owner, target),
+                        ).fetchone()
+                        if existing:
+                            raise ValueError("好友申请已经发送或已经是好友。")
+                        existing_friend = con.execute(
+                            "SELECT id FROM items WHERE kind='friend' AND status='active' "
+                            "AND ((json_extract(body,'$.from_profile')=? AND json_extract(body,'$.to_profile')=?) "
+                            "OR (json_extract(body,'$.from_profile')=? AND json_extract(body,'$.to_profile')=?))",
+                            (sender["id"], target, target, sender["id"]),
+                        ).fetchone()
+                        if existing_friend:
+                            raise ValueError("你们已经是好友。")
+                        title, status = profile["title"], "pending"
+                        body = {"target": target, "from_profile": sender["id"], "sender": sender["title"]}
+                    elif action == "friend_remove":
+                        own_profile = profile_for_owner(con, owner)
+                        if own_profile is None:
+                            raise ValueError("请先发布搭友资料。")
+                        updated = con.execute(
+                            "UPDATE items SET status='cancelled' WHERE kind='friend' AND status='active' "
+                            "AND ((json_extract(body,'$.from_profile')=? AND json_extract(body,'$.to_profile')=?) "
+                            "OR (json_extract(body,'$.from_profile')=? AND json_extract(body,'$.to_profile')=?))",
+                            (own_profile["id"], target, target, own_profile["id"]),
+                        )
+                        if not updated.rowcount:
+                            raise ValueError("当前没有这条好友关系。")
+                        return jsonify(message="已移除好友。")
+            elif action in {"friend_accept", "friend_reject"}:
+                request_id = field(data, "target", 60)
+                own_profile = profile_for_owner(con, owner)
+                req = con.execute(
+                    "SELECT * FROM items WHERE id=? AND kind='friend_request' AND status='pending'",
+                    (request_id,),
+                ).fetchone()
+                if own_profile is None or req is None or json.loads(req["body"]).get("target") != own_profile["id"]:
+                    raise ValueError("好友申请不存在或已处理。")
+                request_body = json.loads(req["body"])
+                new_status = "accepted" if action == "friend_accept" else "rejected"
+                con.execute("UPDATE items SET status=? WHERE id=?", (new_status, request_id))
+                if action == "friend_accept":
+                    write(con, "friend", request_body.get("sender", "好友"),
+                          {"from_profile": request_body["from_profile"], "to_profile": own_profile["id"]},
+                          "active", owner=owner)
+                    sender_owner = profile_owner(con, request_body["from_profile"])
+                    if sender_owner:
+                        write(con, "notification", "好友申请已通过",
+                              {"type": "friend_accept", "sender": own_profile["title"],
+                               "target": own_profile["id"]}, "active", owner=sender_owner)
+                return jsonify(message="已同意好友申请。" if action == "friend_accept" else "已拒绝好友申请。")
                 current = con.execute("SELECT id FROM items WHERE owner=? AND kind=? AND status='active' "
                                       "AND json_extract(body,'$.target')=?", (owner, action, target)).fetchone()
                 if current:

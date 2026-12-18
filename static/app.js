@@ -176,14 +176,15 @@ function eventCard(event) {
 }
 
 function personCard(person) {
-  const isFriend = has("follow", person.id);
+  const isFriend = state.friend_ids?.includes(person.id) || has("follow", person.id);
+  const pending = state.outgoing_friend_requests?.some(row => row.body?.target === person.id);
   const realUser = /^[a-f\d]{20}$/.test(person.id);
   return '<article class="card"><div class="person"><span class="avatar">' + esc(person.initial) +
     '</span><div><h3>' + esc(person.name) + '</h3><p>' + esc(person.area) + ' · ' + esc(person.vibe) + ' · ' + esc(person.flavor) +
     '</p></div></div><div class="stats"><span>信誉分 <strong>' + esc(person.score ?? "—") +
     '</strong></span><span>酒品分 <strong>' + esc(person.manners ?? "—") + '</strong></span><span>好评 <strong>' +
     person.positive + '</strong></span></div><p>相处提示 · ' + esc(person.improve) + '</p><div class="button-row">' +
-    action(isFriend ? "移除好友" : "添加好友", "follow", person.id, isFriend ? "secondary" : "btn") +
+    action(isFriend ? "移除好友" : pending ? "等待同意" : "添加好友", isFriend ? "friend_remove" : pending ? "noop" : "friend_request", person.id, isFriend ? "secondary" : "btn") +
     (realUser ? action("搭友邀约", "match", person.id, "secondary") + btn("写评价", "review/" + person.id) : '<span class="chip">认证搭友</span>') + '</div></article>';
 }
 
@@ -353,7 +354,7 @@ function match() {
     return localDiff || (profile ? matchScore(b, profile) - matchScore(a, profile) : 0);
   });
   const intro = socialHeader("找酒搭", "看看谁和你口味相近，聊得来。", "FIND YOUR BUDDY",
-    btn("我的好友 (" + mine("follow").length + ")", "following", "btn") + btn("我的名片", "mine"));
+    btn("我的好友 (" + (state.friend_ids?.length || mine("follow").length) + ")", "following", "btn") + btn("我的名片", "mine"));
   const options = cityChoices.map(name => `<button type="button" class="tag ${name === cityScope ? "active" : ""}"
     aria-pressed="${name === cityScope}" data-city-scope="${esc(name)}">${esc(name)}</button>`).join("");
   return `${intro}<div class="tabbar" role="group" aria-label="筛选搭友城市">${options}</div>` +
@@ -739,22 +740,22 @@ function mapPage() {
   const allVenues = [...TRAVEL_VENUES, ...state.venues];
   const localVenues = allVenues.filter(v => belongsToCity(v.city || v.area, currentCity));
   const pool = lbsPosition
-    ? allVenues
-    : localVenues.length >= 5
-      ? localVenues
-      : [...localVenues, ...TRAVEL_VENUES.filter(v => !belongsToCity(v.city || v.area, currentCity))];
+    ? allVenues.filter(v => v.lat && distanceKm(anchor, v) <= 120)
+    : localVenues;
   const ranked = pool
     .map((venue, index) => ({...venue, _index: index, distance: anchor && venue.lat ? distanceKm(anchor, venue) : null}))
     .sort((a, b) => (a.distance ?? 99999) - (b.distance ?? 99999) || a._index - b._index);
-  const displayVenues = ranked.length ? ranked.slice(0, 10) : TRAVEL_VENUES.slice(0, 10);
+  const displayVenues = ranked.slice(0, 10);
   const coords = [[28, 62], [68, 28], [50, 48], [35, 30], [74, 66]];
   const locationLabel = lbsPosition ? "当前位置附近" : currentCity;
+  const cards = displayVenues.map(v => venueCard(v, v.city || currentCity)).join("") ||
+    '<p class="map-empty">当前区域暂时没有收录推荐。可以切换城市，或使用当前位置重新搜索。</p>';
   return heading("酒水地图 · " + locationLabel, "按当前位置或城市浏览酒馆、酒庄与酒旅路线；点击卡片可打开地图导航。", "LBS WINE MAP",
       '<div class="button-row"><button type="button" class="btn" data-lbs>使用当前位置</button><button type="button" class="secondary" data-pick-city>切换城市</button></div>') +
-    '<div class="map-shell"><div class="map-toolbar"><span class="map-status">' + (lbsPosition ? "已启用 LBS · 结果按距离排序" : "城市模式 · 可切换到当前位置") + '</span><span class="map-status">' + displayVenues.length + ' 条推荐</span></div><div class="map">' + displayVenues.slice(0, 5).map((v, i) =>
+    '<div class="map-shell"><div class="map-toolbar"><span class="map-status">' + (lbsPosition ? "已启用 LBS · 仅显示 120 km 内推荐" : "城市模式 · 仅显示当前城市") + '</span><span class="map-status">' + displayVenues.length + ' 条推荐</span></div><div class="map">' + displayVenues.slice(0, 5).map((v, i) =>
       '<button type="button" class="map-pin" data-venue-name="' + esc(v.name) + '" data-venue-city="' + esc(v.city || currentCity) + '" data-venue-addr="' + esc(v.venue) + '" data-venue-style="' + esc(v.style) + '" style="left:' + coords[i][0] + '%;top:' + coords[i][1] + '%">' + icon("pin") + '<span>' + esc(v.area) + '</span></button>'
     ).join("") + '<div class="map-center" aria-hidden="true"></div></div></div><p class="muted map-note">推荐包含本地小馆、酒庄路线和城市酒旅攻略；实际营业时间请以商家页面为准。</p><div class="grid map-results">' +
-    displayVenues.map(v => venueCard(v, v.city || currentCity)).join("") + '</div>';
+    cards + '</div>';
 }
 
 function venueCard(venue, cityName = currentCity) {
@@ -831,6 +832,7 @@ function privatePage() {
     select("喜欢的风味", "flavor", ["清爽", "果香", "醇厚"], profile?.body.flavor);
   const shortcut = (label, to, symbol) => `<button type="button" data-go="${to}">${icon(symbol)}${label}</button>`;
   const inbox = state.incoming.length ? `${state.incoming.map(row => row.body.sender).join("、")} 向你发送了搭友邀约。` : "还没有收到搭友邀约。";
+  const friendNotice = state.friend_requests?.length ? `有 ${state.friend_requests.length} 条好友申请待处理。` : "没有待处理的好友申请。";
   return `<div class="account">
     <div class="stack">
       <section class="profile-card panel">
@@ -853,15 +855,15 @@ function privatePage() {
         </details>
         ${profile ? `<p class="profile-feedback">评价反馈 · ${esc(stats.improve)}</p>` : ""}
       </section>
-      <article class="panel inbox"><h3>${icon("chat")}搭友邀约</h3><p>${esc(inbox)}</p></article>
+      <article class="panel inbox"><h3>${icon("chat")}搭友邀约</h3><p>${esc(inbox)}</p><p>${esc(friendNotice)}</p><div class="button-row">${btn("查看通知", "notifications")}${btn("处理好友申请", "following")}</div></article>
     </div>
     <div class="stack">
       <section class="panel account-tools">
         <h3>好友与组局</h3>
-        <p>好友 ${mine("follow").length} 人 · 已报名 ${mine("join").length} 场</p>
+        <p>好友 ${state.friend_ids?.length || mine("follow").length} 人 · 已报名 ${mine("join").length} 场</p>
         <div class="shortcuts">
           ${shortcut("我的好友", "following", "users")}${shortcut("找酒搭", "match", "glasses")}
-          ${shortcut("同城组局", "events", "calendar")}${shortcut("扫码邀请", "invite", "qr")}
+          ${shortcut("扫一扫", "scan", "qr")}${shortcut("同城组局", "events", "calendar")}
         </div>
       </section>
       <section class="panel account-tools">
@@ -880,6 +882,8 @@ function privatePage() {
     </div>
   </div>`;
 }
+
+window.addEventListener("pagehide", () => stopQrScan());
 
 function safety() {
   return heading("安全与酒量守护", "从喝前状态评估到回家平安确认，重要工具集中于此。", "SAFETY & CARE") +
@@ -1022,11 +1026,104 @@ function merchant() {
 }
 
 function invite(id) {
-  const link = id ? state.share + "/#event/" + encodeURIComponent(id) : state.share + "/?invite=" + state.invite;
+  const ownProfile = mine("profile")[0];
+  const friendId = ownProfile?.id || "";
+  const link = id ? state.share + "/#event/" + encodeURIComponent(id) : friendId ? state.share + "/?friend=" + friendId : state.share + "/?invite=" + state.invite;
+  const qrKey = id ? "event-" + id : friendId || state.invite;
   return heading("扫码加酒搭", "面对面扫码即可打开同一组局或好友入口。", "INVITE A FRIEND") +
-    '<div class="panel" style="text-align:center"><img class="qr" src="/qr.png?invite=' + encodeURIComponent(id ? "event-" + id : state.invite) + '" alt="酒搭二维码">' +
+    '<div class="panel" style="text-align:center"><img class="qr" src="/qr.png?' + (id ? "invite=" : friendId ? "friend=" : "invite=") + encodeURIComponent(qrKey) + '" alt="酒搭二维码">' +
     '<p class="mono">' + esc(link) + '</p><div class="button-row" style="justify-content:center"><button type="button" class="btn" data-copy="' + esc(link) + '">复制邀请链接</button></div>' +
     (state.share.includes("127.0.0.1") || state.share.includes("localhost") ? '<p>当前是本机链接。手机扫码需要局域网地址或已部署的 HTTPS 入口。</p>' : '') + '</div>';
+}
+
+function scanPage() {
+  return heading("扫一扫", "扫描酒搭二维码，加入组局或发送好友申请。也可以粘贴链接解析。", "SCAN & CONNECT", btn("打开我的二维码", "invite", "secondary")) +
+    '<section class="panel scan-panel"><div class="scan-stage"><video id="qr-video" playsinline muted hidden></video><div class="scan-frame" aria-hidden="true"></div><p id="scan-status">点击「开始扫描」后允许使用摄像头。</p></div>' +
+    '<div class="button-row"><button type="button" class="btn" data-scan-start>开始扫描</button><label class="secondary scan-file">从相册选择<input type="file" accept="image/*" data-scan-file hidden></label></div>' +
+    '<form data-form="scan-link"><label class="field">粘贴酒搭链接<input name="link" placeholder="例如 http://…/#event/… 或 ?friend=…" required></label><button class="secondary" type="submit">解析链接</button><div class="result" role="status"></div></form></section>';
+}
+
+function notificationsPage() {
+  const eventNotices = state.events.filter(event => belongsToCity(event.city || event.location, currentCity)).slice(0, 8);
+  const friendNotices = (state.friend_requests || []).map(row =>
+    `<article class="notification-item"><span class="notification-dot"></span><div><strong>新的好友申请</strong><p>${esc(row.body.sender || "搭友")} 想添加你为好友。</p><button class="plain" data-go="following">去处理${icon("next")}</button></div></article>`).join("");
+  const eventRows = eventNotices.map(event =>
+    `<article class="notification-item"><span class="notification-dot event"></span><div><strong>${esc(currentCity)}有新的酒局</strong><p>${esc(event.title)} · ${esc(event.when)}</p><button class="plain" data-go="event/${esc(event.id)}">查看组局${icon("next")}</button></div></article>`).join("");
+  const saved = (state.notifications || []).map(row =>
+    `<article class="notification-item"><span class="notification-dot"></span><div><strong>${esc(row.title)}</strong><p>${esc(row.body?.sender || "好友关系有更新。")}</p></div></article>`).join("");
+  return heading("消息通知", "好友申请、好友处理结果和附近新组局都会出现在这里。", "NOTIFICATIONS", btn("返回我的", "mine", "secondary")) +
+    `<section class="panel notification-list">${friendNotices}${saved}${eventRows || '<p class="muted">暂时没有新的附近组局。</p>'}</section>`;
+}
+
+let qrStream = null;
+let qrDetector = null;
+let qrTimer = null;
+
+function stopQrScan() {
+  clearInterval(qrTimer);
+  qrTimer = null;
+  qrStream?.getTracks().forEach(track => track.stop());
+  qrStream = null;
+}
+
+async function parseScanValue(value, result) {
+  try {
+    const url = new URL(value, location.origin);
+    const friend = url.searchParams.get("friend");
+    const hash = url.hash || "";
+    if (friend) {
+      result.textContent = "正在发送好友申请…";
+      const answer = await api("/api/action/friend_request", {target: friend});
+      result.textContent = answer.message;
+      return;
+    }
+    if (hash.startsWith("#event/")) {
+      go(hash.slice(1));
+      return;
+    }
+    if (url.searchParams.get("invite")) {
+      go("invite");
+      result.textContent = "已识别邀请链接，请从邀请页继续。";
+      return;
+    }
+    result.textContent = "已识别，但不是酒搭可用链接。";
+  } catch {
+    result.textContent = "链接格式无法识别。";
+  }
+}
+
+async function startQrScan(button) {
+  const video = $("#qr-video"), status = $("#scan-status");
+  if (!video || !navigator.mediaDevices?.getUserMedia) {
+    status.textContent = "当前浏览器不支持摄像头扫描，请从相册选择二维码。";
+    return;
+  }
+  try {
+    qrStream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: "environment"}}});
+    video.srcObject = qrStream;
+    video.hidden = false;
+    await video.play();
+    if ("BarcodeDetector" in window) qrDetector = new BarcodeDetector({formats: ["qr_code"]});
+    status.textContent = qrDetector ? "请将二维码放入框内。" : "当前浏览器不支持原生二维码识别，请从相册选择。";
+    button.textContent = "扫描中…";
+    button.disabled = true;
+    if (qrDetector) {
+      qrTimer = setInterval(async () => {
+        if (!video.videoWidth) return;
+        try {
+          const codes = await qrDetector.detect(video);
+          if (codes[0]?.rawValue) {
+            stopQrScan();
+            button.disabled = false;
+            button.textContent = "开始扫描";
+            await parseScanValue(codes[0].rawValue, $("#scan-status"));
+          }
+        } catch { /* Keep scanning until the camera frame is readable. */ }
+      }, 500);
+    }
+  } catch {
+    status.textContent = "无法开启摄像头，请检查浏览器权限，或从相册选择二维码。";
+  }
 }
 
 const views = {
@@ -1068,10 +1165,15 @@ const views = {
   checkin,
   shops: merchant,
   invite,
-  following: () => heading("我的好友", "你添加的同频酒搭好友都会列在这里。", "MY FRIENDS", btn("继续找酒搭", "match", "btn")) +
-    (mine("follow").length
-      ? '<div class="grid">' + state.people.filter(person => has("follow", person.id)).map(personCard).join("") + '</div>'
-      : block("还没有添加好友", "前往「找酒搭」浏览同城或全国搭友，点击「添加好友」即可建立连接。", btn("去添加好友", "match", "btn"))),
+  scan: scanPage,
+  notifications: notificationsPage,
+  following: () => heading("我的好友", "好友申请需要双方同意；通过后双方都能在这里看到彼此。", "MY FRIENDS", btn("继续找酒搭", "match", "btn")) +
+    (state.friend_requests?.length ? `<section class="panel friend-requests"><h3>待处理好友申请</h3>${state.friend_requests.map(row =>
+      `<div class="friend-request"><div><strong>${esc(row.body.sender || "搭友")}</strong><small>想添加你为好友</small></div>
+        <div class="button-row">${action("同意", "friend_accept", row.id, "btn")}${action("拒绝", "friend_reject", row.id, "secondary")}</div></div>`).join("")}</section>` : "") +
+    (state.friend_ids?.length
+      ? '<div class="grid">' + state.people.filter(person => state.friend_ids.includes(person.id)).map(personCard).join("") + '</div>'
+      : block("还没有已确认的好友", "前往「找酒搭」发送好友申请，等对方同意后会出现在这里。", btn("去添加好友", "match", "btn"))),
   merchant: () => heading("申请商户入驻", "提交后经管理端审核，即可展示在合作商家与城市地图中。", "PARTNER APPLICATION") +
     '<div class="panel">' + form("merchant", input("商户名称", "title", 'maxlength="60"') + input("所在城市与详细地址", "venue", 'maxlength="100"', currentCity + " · ") +
     input("联系方式", "contact", 'maxlength="80"') + textarea("空间特色与无酒精选项介绍", "detail", 400), "提交入驻审核") + '</div>' +
@@ -1361,6 +1463,7 @@ document.addEventListener("click", async event => {
   else if (d.setCity) { setCity(d.setCity); }
   else if ("geoCity" in d) { locateByDevice(button); }
   else if ("lbs" in d) { requestLbs(button); }
+  else if ("scanStart" in d) { startQrScan(button); }
   else if (d.go) {
     if (d.go.startsWith("/")) { location.href = d.go; return; }
     go(d.go);
@@ -1392,6 +1495,8 @@ document.addEventListener("click", async event => {
     };
     tick();
     meditation = setInterval(tick, 1000);
+  } else if (d.action === "noop") {
+    toast("好友申请已发送，等待对方同意。");
   } else if (d.action) {
     button.disabled = true;
     try {
@@ -1446,6 +1551,24 @@ document.addEventListener("submit", async event => {
     }
   } catch (error) { if (result) result.textContent = error.message; }
   finally { if (button) button.disabled = false; }
+});
+
+document.addEventListener("change", async event => {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || !input.matches("[data-scan-file]") || !input.files?.[0]) return;
+  const result = $("#scan-status");
+  if (!("BarcodeDetector" in window)) {
+    result.textContent = "当前浏览器暂不支持图片二维码识别，请粘贴链接。";
+    return;
+  }
+  try {
+    const detector = new BarcodeDetector({formats: ["qr_code"]});
+    const codes = await detector.detect(await createImageBitmap(input.files[0]));
+    if (codes[0]?.rawValue) await parseScanValue(codes[0].rawValue, result);
+    else result.textContent = "没有识别到二维码，请重新选择清晰图片。";
+  } catch {
+    result.textContent = "图片二维码识别失败，请粘贴链接。";
+  }
 });
 
 setInterval(async () => {
