@@ -43,6 +43,25 @@ const CITY_COORDS = [
   ["苏州", 31.30, 120.58],
 ];
 
+const TRAVEL_VENUES = [
+  {name:"成都 · 玉林餐酒巷", city:"成都", area:"玉林", venue:"玉林西路", style:"川味下酒菜 · 精酿 · 茶酒", lat:30.626, lng:104.071, guide:"适合晚餐后慢聊，公共交通便利。"},
+  {name:"上海 · 黄浦葡萄酒路线", city:"上海", area:"黄浦", venue:"外滩—黄浦街区", style:"自然酒 · 葡萄酒吧 · 城市夜游", lat:31.230, lng:121.490, guide:"把外滩步行和小型酒吧串成一条夜游路线。"},
+  {name:"东京 · 清酒藏巡礼", city:"东京", area:"东京", venue:"神田—新桥", style:"清酒 · 居酒屋 · 酒藏体验", lat:35.681, lng:139.767, guide:"适合先看酒藏展陈，再安排少量佐餐品饮。"},
+  {name:"京都 · 伏见酒藏街", city:"京都", area:"伏见", venue:"伏见酒藏街", style:"清酒 · 水源 · 传统町家", lat:34.932, lng:135.763, guide:"以酒藏博物馆、伏见水源和街区步行为主。"},
+  {name:"法国 · 勃艮第风土线", city:"法国", area:"勃艮第", venue:"第戎—博讷—夜丘", style:"葡萄酒 · Climats · 酒庄参观", lat:47.026, lng:4.838, guide:"适合预约酒庄，按地块和村镇理解风土差异。"},
+  {name:"苏格兰 · 威士忌路线", city:"苏格兰", area:"斯佩塞", venue:"斯佩塞酒厂带", style:"单一麦芽 · 酒厂 · 橡木桶", lat:57.454, lng:-3.206, guide:"酒厂参观通常需要预约，注意驾驶与品饮安排。"},
+  {name:"都柏林 · 黑啤城市线", city:"爱尔兰", area:"都柏林", venue:"圣詹姆斯门—利菲河", style:"世涛 · 啤酒厂参观 · 城市工业史", lat:53.341, lng:-6.286, guide:"把啤酒厂展陈和河岸城市步行安排在同一天。"},
+  {name:"开普敦 · 葡萄园山海线", city:"南非", area:"开普酒乡", venue:"斯泰伦博斯—弗朗舒克", style:"葡萄酒 · 山地风土 · 餐酒", lat:-33.932, lng:18.860, guide:"适合包车或参加酒乡一日团，串联多个酒庄。"},
+  {name:"门多萨 · 安第斯葡萄酒线", city:"阿根廷", area:"门多萨", venue:"Maipú—Luján de Cuyo", style:"马尔贝克 · 葡萄园 · 安第斯山景", lat:-32.890, lng:-68.845, guide:"可骑行或预约接驳，午餐与酒庄品鉴一起安排。"},
+  {name:"圣地亚哥 · 迈坡谷路线", city:"智利", area:"圣地亚哥", venue:"迈坡谷", style:"葡萄酒 · 酒庄建筑 · 山景", lat:-33.650, lng:-70.700, guide:"从圣地亚哥出发，适合安排半日到一日酒庄路线。"},
+  {name:"波特兰 · 酒花精酿线", city:"美国", area:"波特兰", venue:"Pearl District—东南区", style:"IPA · brewpub · 酒花", lat:45.523, lng:-122.676, guide:"适合按街区步行或骑行，尝试不同酒花风格。"},
+  {name:"墨尔本 · 雅拉河谷线", city:"澳大利亚", area:"维多利亚", venue:"雅拉河谷", style:"黑皮诺 · 起泡酒 · 冷凉气候", lat:-37.651, lng:145.517, guide:"建议预约酒庄接送，秋季葡萄园色彩丰富。"},
+  {name:"阿德莱德 · 巴罗萨谷线", city:"澳大利亚", area:"南澳", venue:"巴罗萨谷", style:"设拉子 · 老藤 · 酒庄餐桌", lat:-34.533, lng:138.955, guide:"适合安排酒庄午餐和老藤酒款对比。"},
+  {name:"奥克兰 · 怀赫科岛线", city:"新西兰", area:"怀赫科岛", venue:"奥克兰—怀赫科岛", style:"海岛葡萄酒 · 霞多丽 · 海风", lat:-36.800, lng:175.100, guide:"乘船到岛后以接驳车串联酒庄和海岸风景。"},
+  {name:"里斯本 · 杜罗河谷线", city:"葡萄牙", area:"杜罗河谷", venue:"波尔图—杜罗河谷", style:"波特酒 · 山谷梯田 · 河流", lat:41.190, lng:-7.550, guide:"建议住一晚，把河谷景观与酒庄参观结合。"},
+];
+let lbsPosition = null;
+
 let currentCity = (localStorage.getItem("jiuda_city") || "成都").trim() || "成都";
 let state, filter = "全部", cityScope = currentCity, route = "", toastTimer, media, meditation, researchMeta, liveObserve = null;
 const app = $("#app"), dialog = $("#modal");
@@ -59,6 +78,7 @@ function setCity(next) {
   if (!clean) { toast("请输入城市名称。"); return; }
   currentCity = clean;
   cityScope = currentCity;
+  lbsPosition = null;
   localStorage.setItem("jiuda_city", currentCity);
   syncCityLabel();
   if (dialog.open) dialog.close();
@@ -347,21 +367,245 @@ function matchScore(person, profile) {
   return 2 * Number(belongsToCity(person.area, profile.area)) + Number(person.vibe === profile.vibe) + Number(person.flavor === profile.flavor);
 }
 
+const cultureRegions = [
+  {
+    id: "china", name: "中国", label: "川黔 · 江南 · 东南", x: 66, y: 54,
+    places: ["四川", "贵州", "浙江", "苏州", "成都", "福建"],
+    intro: "酒在这里既是农时与节庆的滋味，也是地方技艺和待客礼俗的载体。循着稻米、曲药、窖池与水土，读懂中国酒从日常酿造到地方名酒的多重脉络。",
+    categories: [
+      {id: "early", label: "远古发酵"},
+      {id: "rice", label: "米酿与黄酒"},
+      {id: "baijiu", label: "川黔白酒"},
+    ],
+    notes: [
+      {category:"early", era:"约距今1万—9千年", title:"上山：稻米进入发酵", text:"浙江浦江上山遗址的陶器残留研究发现稻米、曲霉与酵母相关微体证据，研究者据此提出当地人可能已用稻米酿制发酵饮品。它让我们看到，酒的早期历史与稻作、陶器和聚落生活相伴而生。", source:"PNAS · 上山遗址研究", href:"https://www.pnas.org/doi/10.1073/pnas.2412274121"},
+      {category:"early", era:"约距今9千年", title:"贾湖：谷物、蜂蜜与果实", text:"河南贾湖陶器中的化学残留显示，当时已有以稻米、蜂蜜和水果混合发酵的饮品。发酵不仅带来滋味，也将谷物储存、季节采集与群体宴饮联系起来。", source:"宾夕法尼亚大学博物馆 · 考古化学研究", href:"https://penntoday.upenn.edu/news/penn-museum-archaeochemist-and-international-scholars-confirm-9000-year-history-chinese-ferment"},
+      {category:"early", era:"商代至西周 · 约公元前1250—1000年", title:"商周酒礼：酒进入祭祀与礼制", text:"商代青铜酒器常用于祭祖和宴飨；对殷墟等地青铜容器残留的分析，还发现稻米、黍类酒液和植物香料。酒在此既是供献之物，也参与维系宗族记忆与社会礼序，器物成为理解古人信仰和生活的线索。", source:"宾夕法尼亚大学博物馆 · 青铜器残留分析", href:"https://penntoday.upenn.edu/news/penn-museum-archaeochemist-and-international-scholars-confirm-9000-year-history-chinese-ferment"},
+      {category:"rice", era:"春秋至明清", title:"绍兴黄酒：跟着节令酿一坛酒", text:"绍兴黄酒的文字记载可追溯春秋战国。传统酿造顺应当地四季：农历七月制酒药、九月制麦曲，大雪前后开酿，到立春结束；糯米、麦曲与鉴湖水经历发酵、压榨和煎酒，再入坛陈酿。农时、手艺与地方生活由此沉淀进酒里。", source:"中国非物质文化遗产网 · 绍兴黄酒酿制技艺", href:"https://www.ihchina.cn/art/detail/id/14368.html"},
+      {category:"rice", era:"2006 · 活态传承", title:"黄酒工艺成为国家级非遗", text:"绍兴黄酒酿制技艺列入首批国家级非物质文化遗产代表性项目。被记录和保护的不只是配方，也包括地方流派、时令判断、器具使用与师徒经验，让一门长周期技艺能在当代继续传承。", source:"中国非物质文化遗产网 · 项目档案", href:"https://www.ihchina.cn/art/detail/id/14368.html"},
+      {category:"baijiu", era:"秦汉至明清", title:"泸州：窖池与浓香技艺共同生长", text:"官方非遗档案记载，泸州酿酒始于秦汉、兴于唐宋、盛于明清；泥窖维护、大曲制作、摘酒和原酒陈酿，逐步发展为浓香型白酒的地方技艺。窖池不只是生产工具，也是手艺连续传承的物证。", source:"中国非物质文化遗产网 · 泸州老窖酒传统酿制技艺", href:"https://www.ihchina.cn/art/detail/id/14366.html"},
+      {category:"baijiu", era:"2006 · 赤水河畔", title:"茅台镇：时令写进酱香工艺", text:"茅台酒产于贵州赤水河畔的茅台镇。传统生产依时令展开：端午制曲、重阳投料，全年经历多次蒸煮、发酵与取酒。2006年，茅台酒酿制技艺列入首批国家级非遗，产地经验与传承脉络由此有了正式记录。", source:"中国非物质文化遗产网 · 茅台酒酿制技艺", href:"https://www.ihchina.cn/art/detail/id/14365.html"},
+    ],
+  },
+  {
+    id: "japan", name: "日本", label: "米酿 · 青梅", x: 78, y: 61,
+    places: ["日本"],
+    intro: "清酒把米、水、曲与酿造者的判断连成一门协作技艺；梅酒则将青梅收成与家庭保存传统留在杯中。两者都把季节、地方原料和共享时刻带上餐桌。",
+    categories: [
+      {id: "sake", label: "清酒与曲"},
+      {id: "ume", label: "青梅与梅酒"},
+    ],
+    notes: [
+      {category:"sake", era:"2024 · 列入UNESCO非遗名录", title:"清酒技艺：米、曲与社区协作", text:"麴霉把谷物淀粉转化为糖，酿造者通过温度、湿度和发酵管理决定酒体。日本文化厅介绍，这门技艺传承逾五百年，杜氏与藏人通过学徒制和地方组织延续经验；清酒也参与祭典、婚礼和人生仪礼，联结酿酒师、农户与社区。", source:"UNESCO · 日本麴菌清酒传统知识与技艺", href:"https://ich.unesco.org/en/RL/traditional-knowledge-and-skills-of-making-sake-with-koji-mold-in-japan-01977"},
+      {category:"sake", era:"五百年以上的技艺传承", title:"酒藏经验随气候与土地变化", text:"麴菌酿造技艺随日本各地的气候、原料与水源发展出不同做法，并延伸到清酒、烧酎、泡盛和味醂等酒类。传统不是固定配方，而是在酿造师实践、地方组织和新一代传承者之间不断校准的知识。", source:"日本国税厅 · 日本传统酿造技艺", href:"https://www.nta.go.jp/traditional_sake_making/english/index.htm"},
+      {category:"ume", era:"江户时代至今", title:"和歌山：青梅收成与乡土保存", text:"和歌山县南部田边、南部一带的梅树栽培可追溯江户时代。青梅收成后浸渍成梅酒，既延长了季节果实的风味，也把梅产地、农家经验与家常饮用连在一起。", source:"和歌山县 · 梅酒与梅产地", href:"https://www.pref.wakayama.lg.jp/prefg/071700/d00220179.html"},
+      {category:"ume", era:"1834 · 和歌山南部町", title:"地方梅酒作坊延续近两百年", text:"和歌山县地方档案记录，南部町东农园创立于1834年，持续围绕当地南高梅发展梅酒。酒款风格会随成熟度、浸渍方式和配方改变，映照同一产地如何把农作物转化为地方风味。", source:"和歌山县一番星 · 原酒梅酒产地档案", href:"https://ichibanboshi.pref.wakayama.lg.jp/en/product/02/"},
+    ],
+  },
+  {
+    id: "europe", name: "欧洲", label: "葡萄 · 谷物 · 植物香", x: 48, y: 42,
+    places: ["苏格兰", "英国", "法国", "爱尔兰"],
+    intro: "欧洲酒史既写在葡萄园地块与修院记录里，也写在蒸馏账册、港口贸易和城市啤酒厂中。每种酒背后，都是人与风土、技术和市场长期磨合的结果。",
+    categories: [
+      {id: "wine", label: "葡萄酒与风土"},
+      {id: "whisky", label: "苏格兰威士忌"},
+      {id: "gin-beer", label: "金酒与黑啤"},
+    ],
+    notes: [
+      {category:"wine", era:"中世纪至今 · 勃艮第", title:"一块地，也能拥有自己的名字", text:"勃艮第的“Climats”是界线清晰的葡萄园地块。UNESCO记载，本笃会和熙笃会修士及勃艮第公爵自中世纪持续辨识、耕作并区分地块风土，让葡萄酒的风味与出产地点紧密相连，也形成独特的地方知识体系。", source:"UNESCO世界遗产 · 勃艮第葡萄园气候地块", href:"https://whc.unesco.org/en/list/1425/"},
+      {category:"wine", era:"17世纪至今 · 香槟区", title:"气泡成为一项区域技艺", text:"香槟风格依靠瓶中二次发酵形成气泡，随后通过熟成、转瓶和除渣等工序调整酒体。葡萄来源、混酿判断和酒窖时间共同构成当地的专业体系；“香槟”也逐渐成为需要产区和规范共同维护的名称。", source:"Comité Champagne · 香槟酿造与产区", href:"https://www.champagne.fr/en/about-champagne/how-champagne-is-made"},
+      {category:"whisky", era:"1494 · 苏格兰", title:"蒸馏首次见于王室账册", text:"苏格兰财政账册记载，1494年曾拨付麦芽给修士 John Cor 制作 aqua vitae（生命之水）。这条记录只是目前可查的早期书面证据，不代表蒸馏技艺始于该年；它让后来威士忌的谷物、蒸馏和熟成传统有了可追溯的历史坐标。", source:"苏格兰国家档案馆 · Exchequer Rolls", href:"https://www.nrscotland.gov.uk/learning-and-events/research-guides/exchequer-records/"},
+      {category:"gin-beer", era:"工艺说明 · London Dry", title:"“伦敦干金酒”是风格，不是产地保证", text:"欧盟烈酒法规将 London gin 定义为一类按规定蒸馏和调味的金酒，并允许产品在其他地点生产。因此图鉴中的“伦敦干金酒”应理解为工艺风格名称；杜松子与植物香料才是辨认它的主要风味线索。", source:"欧盟法规 2019/787 · London gin定义", href:"https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32019R0787"},
+      {category:"gin-beer", era:"1759—1770年代 · 都柏林", title:"从圣詹姆斯门的啤酒厂开始", text:"Arthur Guinness于1759年在都柏林圣詹姆斯门签下啤酒厂租约，最初酿造麦芽啤酒；1770年代开始酿造porter。此后技艺和企业跨代延续，啤酒厂成为城市劳动、贸易与集体记忆的一部分；图鉴中的世涛黑啤可由此认识其都柏林脉络。", source:"Guinness Storehouse · 都柏林圣詹姆斯门", href:"https://www.guinness-storehouse.com/en/discover/story-of-guinness"},
+    ],
+  },
+  {
+    id: "north-america", name: "北美", label: "酒花 · 精酿", x: 20, y: 46,
+    places: ["美国"],
+    intro: "北美精酿文化把原料试验、地方酿造和社区酒吧重新连在一起。图鉴以波特兰 IPA 为入口，呈现酒花风味如何成为现代城市酒饮的一种表达。",
+    categories: [
+      {id: "brew", label: "地方酿造与精酿"},
+      {id: "ipa", label: "IPA与酒花"},
+    ],
+    notes: [
+      {category:"brew", era:"1854 · 波特兰", title:"商业啤酒融入港口城市生活", text:"俄勒冈州可核实的早期商业啤酒厂记录，见于1854年《Weekly Oregonian》的波特兰啤酒厂广告。后来移民、河运、铁路与本地农业共同塑造地区酿造业，啤酒逐渐成为工人社区、旅店与城市贸易的一部分。", source:"Oregon Encyclopedia · 俄勒冈酿造业", href:"https://www.oregonencyclopedia.org/articles/brewing-industry-in-oregon/"},
+      {category:"brew", era:"1980 · 波特兰", title:"小型酿酒重新回到城市", text:"Cartwright Brewing于1980年开业，是俄勒冈微型酿造复兴的重要节点。小批量试酿让酿酒师重新尝试麦芽、酒花与不同风格，也让城市酒吧成为交流新风味的社区空间。", source:"Oregon Encyclopedia · 俄勒冈酿造业", href:"https://www.oregonencyclopedia.org/articles/brewing-industry-in-oregon/"},
+      {category:"ipa", era:"1984 · 波特兰", title:"本地IPA与精酿酒吧兴起", text:"1984年，波特兰BridgePort推出IPA，Widmer Brothers和Portland Brewing也相继成立。地方酿酒与酒吧文化交织，鼓励人们按酒花香气、麦芽结构和个人口味探索风格，IPA逐渐成为这段城市精酿故事的代表。", source:"Oregon Encyclopedia · 俄勒冈酿造业", href:"https://www.oregonencyclopedia.org/articles/brewing-industry-in-oregon/"},
+      {category:"brew", era:"1985 · 俄勒冈州", title:"法规为酒厂直售打开空间", text:"州档案记录，俄勒冈SB 813允许产量低于规定上限的酿酒厂在生产地点零售啤酒。酿酒师因此能在酒厂直接面对饮客，让品饮、反馈和社区聚会进入本地酿造文化。", source:"俄勒冈州档案馆 · 1985 Brewpub Bill", href:"https://sos.oregon.gov/archives/records/pages/brew-pub.aspx"},
+      {category:"ipa", era:"当代 · 酒花表达", title:"IPA把香气推到前景", text:"图鉴中的波特兰 IPA以酒花带出柑橘、热带水果和松针气息。它适合搭配辛辣菜肴或汉堡；这种组合不只谈苦味平衡，也体现了精酿文化鼓励个人偏好和地方创作的特点。", source:"酒搭饮品图鉴 · 精酿IPA产地与风味档案", href:""},
+    ],
+  },
+  {
+    id: "africa", name: "非洲", label: "葡萄 · 谷物 · 蜂蜜", x: 43, y: 70,
+    places: ["南非"],
+    intro: "从开普葡萄园的山海风土，到蜂蜜酒和谷物发酵的地方传统，非洲酒文化展现了气候、作物与社群生活的多样联系。",
+    categories: [{id:"wine", label:"开普葡萄酒"}, {id:"honey", label:"蜂蜜与谷物酒"}],
+    notes: [
+      {category:"wine", era:"1659 · 开普殖民地", title:"第一批葡萄酒写下开普风土", text:"开普地区的葡萄种植与酿酒在17世纪逐渐形成，山地、海风和地中海气候共同塑造葡萄成熟节奏。今天的酒乡路线把葡萄园、餐桌与景观旅行连接起来。", source:"South African Wine Industry Information & Systems · 产区资料", href:"https://www.sawis.co.za/"},
+      {category:"wine", era:"当代 · 斯泰伦博斯—弗朗舒克", title:"葡萄园成为地方文化景观", text:"开普酒乡以山地葡萄园、庄园建筑和本地餐饮共同构成旅行体验。品酒不只围绕酒款，也让人理解水源、坡向、殖民贸易与当代社区之间的复杂关系。", source:"South African Tourism · Cape Winelands", href:"https://www.southafrica.net/"},
+      {category:"honey", era:"地方传统 · 代际传承", title:"蜂蜜酒与谷物发酵", text:"非洲多地保留蜂蜜酒和谷物发酵饮品传统，常与婚礼、收获和社群聚会相关。不同地区原料和仪式差异很大，图鉴将其作为“地方发酵知识”入口，而不把一种做法概括成整个大陆。", source:"酒搭文化资料 · 地方发酵知识综述", href:""},
+    ],
+  },
+  {
+    id: "south-america", name: "南美洲", label: "马尔贝克 · 皮斯科 · 热带发酵", x: 28, y: 73,
+    places: ["阿根廷", "智利"],
+    intro: "安第斯山脉、太平洋海岸和高原气候，让南美洲形成葡萄酒、皮斯科与热带发酵饮品交错的风味版图。",
+    categories: [{id:"wine", label:"安第斯葡萄酒"}, {id:"pisco", label:"皮斯科与蒸馏"}, {id:"ferment", label:"热带发酵"}],
+    notes: [
+      {category:"wine", era:"16世纪以来 · 安第斯山麓", title:"葡萄沿山脉找到新家", text:"西班牙殖民时期葡萄随航线进入南美，之后在安第斯山麓发展出适应高日照、昼夜温差和灌溉条件的葡萄园。门多萨与迈坡谷的酒旅路线，正是这种风土适应的现代延伸。", source:"Wines of Argentina · Mendoza wine region", href:"https://www.winesofargentina.org/"},
+      {category:"wine", era:"19世纪至今 · 马尔贝克", title:"一个品种成为地方名片", text:"马尔贝克在门多萨形成鲜明的地方表达：高海拔、干燥气候和灌溉系统影响成熟度与结构。酒款介绍仍需回到具体产区与酒庄，避免把国家标签当作单一风味。", source:"Wines of Argentina · Malbec", href:"https://www.winesofargentina.org/"},
+      {category:"pisco", era:"殖民时期至今 · 智利与秘鲁", title:"葡萄蒸馏连接海岸与高地", text:"皮斯科以葡萄为原料蒸馏，不同国家和产区对品种、蒸馏与陈年有各自规范。它既是餐饮文化的一部分，也提醒我们：同名酒种背后常有跨边界的历史与身份讨论。", source:"UNESCO · Pisco相关文化遗产资料", href:"https://ich.unesco.org/"},
+    ],
+  },
+  {
+    id: "oceania", name: "大洋洲", label: "凉爽葡萄园 · 海岛发酵", x: 82, y: 78,
+    places: ["澳大利亚", "新西兰"],
+    intro: "大洋洲的酒文化将南半球季节、海岛气候、移民农业与现代酒庄旅游结合起来，形成适合探索风土差异的酒旅线路。",
+    categories: [{id:"australia", label:"澳洲酒乡"}, {id:"new-zealand", label:"新西兰海岛"}, {id:"beer", label:"精酿与苹果酒"}],
+    notes: [
+      {category:"australia", era:"19世纪至今 · 南澳", title:"巴罗萨：老藤与酒庄餐桌", text:"巴罗萨谷以老藤设拉子、酒庄餐桌和谷地景观建立起鲜明的酒旅形象。这里的文化价值不只在于酒款，也在于移民家庭、农业劳动与地方社区长期共同维护的产区身份。", source:"South Australian Tourism Commission · Barossa", href:"https://southaustralia.com/places-to-go/barossa"},
+      {category:"australia", era:"当代 · 维多利亚", title:"雅拉河谷：冷凉气候的细腻表达", text:"雅拉河谷适合黑皮诺和起泡酒等冷凉气候风格，酒庄常把葡萄园、餐饮和自然景观结合。适合用“气候—品种—酒体”的方式理解，而不是只记住产区名称。", source:"Visit Victoria · Yarra Valley", href:"https://www.visitvictoria.com/regions/yarra-valley"},
+      {category:"new-zealand", era:"当代 · 怀赫科岛", title:"海岛风土与城市酒旅", text:"怀赫科岛从奥克兰出发可达，葡萄园与海岸景观紧密相连。海风、坡地和岛屿交通共同构成酒旅体验，也让酒成为城市周末文化的一部分。", source:"Tourism New Zealand · Waiheke Island", href:"https://www.newzealand.com/"},
+    ],
+  },
+];
+let cultureRegion = "china";
+let cultureCategory = "all";
 let catalogFilter = "全部";
-function culture(food = false) {
-  const kinds = ["全部", ...new Set(state.drinks.map(drink => drink.kind))];
-  const list = state.drinks.filter(drink => catalogFilter === "全部" || drink.kind === catalogFilter);
-  return `<section class="culture-cover">
 
-      <h1>${food ? "餐酒风味搭配" : "酒文化百科"}</h1>
-      <p>${food ? "从一道菜开始，挑一杯合适的饮品。" : `从 ${state.drinks.length} 款饮品出发，了解产地、酿造工艺、风味与搭餐。`}</p>
+function cultureRegionForDrink(drink) {
+  const place = String(drink.place || "");
+  return cultureRegions.find(region => region.places.some(name => place.includes(name)))?.id || "china";
+}
+
+function cultureHistory() {
+  const region = cultureRegions.find(item => item.id === cultureRegion) || cultureRegions[0];
+  const drinks = state.drinks.filter(drink => cultureRegionForDrink(drink) === region.id);
+  const featured = drinks.slice(0, 4);
+  const notes = cultureCategory === "all"
+    ? region.notes
+    : region.notes.filter(note => note.category === cultureCategory);
+  const categories = [
+    {id:"all", label:"全部脉络"},
+    ...region.categories,
+  ];
+  return `<section class="heritage-head">
+      <div>
+        <div class="eyebrow">PLACE · CRAFT · TABLE</div>
+        <h1>酒，从风土走来</h1>
+        <p>沿着产地与酿造线索，读一段酒文化的地域故事。</p>
+      </div>
       <div class="button-row">
-        <button type="button" data-go="graph" class="btn">${icon("network")}风味知识图谱</button>
+        <button type="button" data-go="graph" class="btn">${icon("network")}探索风味星图</button>
+        ${btn("酒款图鉴", "catalog", "secondary")}
         ${btn("AI 酒饮推荐", "recommend", "secondary")}
       </div>
     </section>
+    <section class="heritage-explorer">
+      <div class="heritage-map-panel">
+        <div class="heritage-panel-head">
+          <div><div class="eyebrow">ORIGIN MAP</div><h2>从哪里开始认识一杯酒</h2></div>
+          <span class="heritage-count">${state.drinks.length} 款酒饮</span>
+        </div>
+        <div class="heritage-map" role="group" aria-label="选择酒文化地域">
+          <svg viewBox="0 0 800 350" preserveAspectRatio="none" aria-hidden="true">
+            <path class="map-land" d="M78 74 116 54 159 65 180 88 169 111 190 129 173 151 184 181 160 205 149 245 122 272 99 244 105 214 82 198 76 164 58 147 72 118 54 94Z"/>
+            <path class="map-land" d="m326 88 26-20 34 8 16 23-10 20 20 13-9 29-24 13-10 32-26 13-9 42-19 29-16-26 8-34-20-23 13-24-9-25 16-21-10-23 16-26Z"/>
+            <path class="map-land" d="m386 94 29-23 45 8 21-21 61 15 33 24 53 4 31 25-13 31-34 11-9 30-34 11-24 33-47-7-18 24-33-16-5-31-31-16 12-23-25-16 18-25-34-15 4-24-35-5Z"/>
+            <path class="map-land map-island" d="m646 178 19 11-7 29-13 14-10-19Z"/>
+            <path class="map-land map-island" d="m589 218 20 11 6 28-16 24-14-22-12-15Z"/>
+            <path class="map-route" d="M160 136 C260 62 340 72 421 125 S574 154 622 147"/>
+            <circle class="map-star" cx="421" cy="125" r="5"/><circle class="map-star" cx="622" cy="147" r="5"/>
+          </svg>
+          ${cultureRegions.map(item => {
+            const count = item.notes.length;
+            return `<button type="button" class="culture-region ${region.id === item.id ? "active" : ""}"
+              data-culture-region="${item.id}" aria-pressed="${region.id === item.id}"
+              style="--pin-x:${item.x}%;--pin-y:${item.y}%">
+              <i aria-hidden="true"></i><span>${esc(item.name)}</span><small>${count}篇</small>
+            </button>`;
+          }).join("")}
+          <div class="map-caption">产地分布示意 · 选择地域查看文化脉络</div>
+        </div>
+        <div class="region-switch" role="group" aria-label="按地域浏览">
+          ${cultureRegions.map(item => `<button type="button" class="tag ${region.id === item.id ? "active" : ""}"
+            data-culture-region="${item.id}" aria-pressed="${region.id === item.id}">${esc(item.name)}</button>`).join("")}
+        </div>
+      </div>
+      <article class="heritage-story" aria-live="polite">
+        <header class="heritage-story-head">
+          <div class="eyebrow">${esc(region.label)}</div>
+          <h2>${esc(region.name)} · 风土与酒史</h2>
+          <p>${esc(region.intro)}</p>
+        </header>
+        <div class="heritage-categories" role="group" aria-label="按酒类文化脉络筛选">
+          ${categories.map(category => `<button type="button" class="heritage-category ${cultureCategory === category.id ? "active" : ""}"
+            data-history-category="${category.id}" aria-pressed="${cultureCategory === category.id}">${esc(category.label)}</button>`).join("")}
+        </div>
+        <div class="heritage-timeline" id="culture-history-timeline" aria-live="polite">
+          ${notes.map((note, index) => `<article class="heritage-moment" id="heritage-moment-${index}" data-history-moment="${index}">
+            <button type="button" class="heritage-step" data-history-step="${index}" aria-label="定位第 ${index + 1} 段：${esc(note.title)}">
+              <span>${String(index + 1).padStart(2, "0")}</span>
+            </button>
+            <div class="heritage-moment-copy">
+              <small>${esc(note.era)}</small><h3>${esc(note.title)}</h3><p>${esc(note.text)}</p>
+              ${note.href
+                ? `<a class="heritage-citation" href="${esc(note.href)}" target="_blank" rel="noopener noreferrer">${esc(note.source)} ↗</a>`
+                : `<span class="heritage-citation">${esc(note.source)}</span>`}
+            </div>
+          </article>`).join("")}
+        </div>
+        <p class="heritage-source-note">按产地与酒种整理；考古证据、史料记载和当代法规分别标明，不将推测写成定论。</p>
+      </article>
+    </section>
+    <section class="section heritage-featured">
+      ${head(region.name + " · 代表酒款", `<span class="heritage-count">${drinks.length} 款相关酒饮</span>`)}
+      <div class="heritage-drink-grid">
+        ${featured.map(drink => `<article class="heritage-drink">
+          <button type="button" class="heritage-drink-image" data-go="drink/${esc(drink.id)}" aria-label="查看${esc(drink.name)}">
+            <img src="${art(drink.id)}" alt="" loading="lazy">
+          </button>
+          <div class="heritage-drink-copy">
+            <small>${esc(drink.place)} · ${esc(drink.kind)}</small>
+            <h3>${esc(drink.name)}</h3>
+            <p>${esc(drink.story)}</p>
+            <button type="button" class="plain" data-go="drink/${esc(drink.id)}">读产地故事${icon("next")}</button>
+          </div>
+        </article>`).join("")}
+      </div>
+      ${drinks.length > featured.length ? `<div class="heritage-more">${btn("查看该地域全部酒款", "catalog", "secondary")}</div>` : ""}
+    </section>`;
+}
+
+function focusHistoryMoment(index) {
+  const target = $(`#heritage-moment-${Number(index)}`);
+  if (!target) return;
+  document.querySelectorAll(".heritage-moment.is-highlighted").forEach(item => item.classList.remove("is-highlighted"));
+  target.classList.add("is-highlighted");
+  target.scrollIntoView({
+    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    block: "nearest",
+  });
+}
+
+function culture(food = false, catalog = false) {
+  if (!food && !catalog) return cultureHistory();
+  const source = catalog
+    ? state.drinks.filter(drink => cultureRegionForDrink(drink) === cultureRegion)
+    : state.drinks;
+  const kinds = ["全部", ...new Set(source.map(drink => drink.kind))];
+  const list = source.filter(drink => catalogFilter === "全部" || drink.kind === catalogFilter);
+  return `<section class="culture-cover">
+
+      <h1>${food ? "餐酒风味搭配" : catalog ? cultureRegions.find(region => region.id === cultureRegion)?.name + "酒款图鉴" : "饮品图鉴"}</h1>
+      <p>${food ? "从一道菜开始，挑一杯合适的饮品。" : `从 ${source.length} 款饮品出发，了解产地、酿造工艺、风味与搭餐。`}</p>
+      <div class="button-row">
+        <button type="button" data-go="graph" class="btn">${icon("network")}风味知识图谱</button>
+        ${btn(food ? "返回酒文化" : "返回历史地图", "culture", "secondary")}
+      </div>
+    </section>
     <section class="section">
-      ${head(food ? "搭餐建议" : "饮品图鉴", `<button type="button" class="plain" data-go="${food ? "culture" : "food"}">${food ? "返回酒单" : "餐酒搭配"}${icon("next")}</button>`)}
+      ${head(food ? "搭餐建议" : "全部酒款", `<button type="button" class="plain" data-go="${food ? "catalog" : "food"}">${food ? "返回图鉴" : "餐酒搭配"}${icon("next")}</button>`)}
       <div class="tabbar" role="group" aria-label="按工艺筛选">
         ${kinds.map(kind => `<button type="button" class="tag ${kind === catalogFilter ? "active" : ""}" aria-pressed="${kind === catalogFilter}" data-kind="${esc(kind)}">${esc(kind)}</button>`).join("")}
       </div>
@@ -467,25 +711,56 @@ function mix() {
       select("酸甜平衡", "taste", ["偏酸", "清爽", "偏甜"]), "生成特调配方") + '</div>';
 }
 
+function distanceKm(a, b) {
+  const rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+  const q = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(q), Math.sqrt(1 - q));
+}
+
+function requestLbs(button) {
+  if (!navigator.geolocation) { toast("当前浏览器不支持定位，请先选择城市。"); return; }
+  button.disabled = true;
+  button.textContent = "正在定位…";
+  navigator.geolocation.getCurrentPosition(pos => {
+    lbsPosition = {lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: Math.round(pos.coords.accuracy || 0)};
+    render();
+    toast("已按当前位置更新酒水地图。");
+  }, error => {
+    button.disabled = false;
+    button.textContent = "使用当前位置";
+    toast(error.code === 1 ? "定位权限未开启，请选择城市继续。" : "暂时无法获取位置，请选择城市继续。");
+  }, {enableHighAccuracy: true, timeout: 8000, maximumAge: 300000});
+}
+
 function mapPage() {
-  const localVenues = state.venues.filter(v => belongsToCity(v.city || v.area, currentCity));
-  const displayVenues = localVenues.length ? localVenues : [
-    {name: currentCity + " · 中心微醺街区", city: currentCity, area: "核心商圈", venue: "精酿与餐酒街区", style: "餐酒小馆 · 支持地图检索"},
-    {name: currentCity + " · 文创夜航酒馆", city: currentCity, area: "文创园区", venue: "创意园微醺市集", style: "音乐清吧 · 含无酒精特调"},
-    {name: currentCity + " · 风土清谈茶酒社", city: currentCity, area: "老街风貌区", venue: "历史街区小酒馆", style: "茶酒融合 · 慢聊空间"},
-  ];
+  const cityCoord = CITY_COORDS.find(([name]) => name === currentCity);
+  const anchor = lbsPosition || (cityCoord ? {lat: cityCoord[1], lng: cityCoord[2]} : null);
+  const allVenues = [...TRAVEL_VENUES, ...state.venues];
+  const localVenues = allVenues.filter(v => belongsToCity(v.city || v.area, currentCity));
+  const pool = lbsPosition
+    ? allVenues
+    : localVenues.length >= 5
+      ? localVenues
+      : [...localVenues, ...TRAVEL_VENUES.filter(v => !belongsToCity(v.city || v.area, currentCity))];
+  const ranked = pool
+    .map((venue, index) => ({...venue, _index: index, distance: anchor && venue.lat ? distanceKm(anchor, venue) : null}))
+    .sort((a, b) => (a.distance ?? 99999) - (b.distance ?? 99999) || a._index - b._index);
+  const displayVenues = ranked.length ? ranked.slice(0, 10) : TRAVEL_VENUES.slice(0, 10);
   const coords = [[28, 62], [68, 28], [50, 48], [35, 30], [74, 66]];
-  return heading("酒水地图 · " + currentCity, "点选街区查看小馆，也可以打开高德地图搜索位置。", "CITY VENUE MAP",
-      '<button type="button" class="secondary" data-pick-city>切换城市 (' + esc(currentCity) + ')</button>') +
-    '<div class="map">' + displayVenues.slice(0, 5).map((v, i) =>
-      '<button type="button" class="tag active" data-venue-name="' + esc(v.name) + '" data-venue-city="' + esc(v.city || currentCity) + '" data-venue-addr="' + esc(v.venue) + '" data-venue-style="' + esc(v.style) + '" style="left:' + coords[i][0] + '%;top:' + coords[i][1] + '%">' + icon("pin") + esc(v.area) + '</button>'
-    ).join("") + '</div><p class="muted map-note">街区示意图 · ' + esc(currentCity) + ' · 聚会请优先选择公共交通便利的公共场所。</p><div class="grid">' +
+  const locationLabel = lbsPosition ? "当前位置附近" : currentCity;
+  return heading("酒水地图 · " + locationLabel, "按当前位置或城市浏览酒馆、酒庄与酒旅路线；点击卡片可打开地图导航。", "LBS WINE MAP",
+      '<div class="button-row"><button type="button" class="btn" data-lbs>使用当前位置</button><button type="button" class="secondary" data-pick-city>切换城市</button></div>') +
+    '<div class="map-shell"><div class="map-toolbar"><span class="map-status">' + (lbsPosition ? "已启用 LBS · 结果按距离排序" : "城市模式 · 可切换到当前位置") + '</span><span class="map-status">' + displayVenues.length + ' 条推荐</span></div><div class="map">' + displayVenues.slice(0, 5).map((v, i) =>
+      '<button type="button" class="map-pin" data-venue-name="' + esc(v.name) + '" data-venue-city="' + esc(v.city || currentCity) + '" data-venue-addr="' + esc(v.venue) + '" data-venue-style="' + esc(v.style) + '" style="left:' + coords[i][0] + '%;top:' + coords[i][1] + '%">' + icon("pin") + '<span>' + esc(v.area) + '</span></button>'
+    ).join("") + '<div class="map-center" aria-hidden="true"></div></div></div><p class="muted map-note">推荐包含本地小馆、酒庄路线和城市酒旅攻略；实际营业时间请以商家页面为准。</p><div class="grid map-results">' +
     displayVenues.map(v => venueCard(v, v.city || currentCity)).join("") + '</div>';
 }
 
 function venueCard(venue, cityName = currentCity) {
   const query = (venue.city || cityName) + " " + (venue.venue || venue.name);
-  return '<article class="card"><span class="chip">' + esc(venue.city || cityName) + '</span><h3>' + esc(venue.name) + '</h3><p>' + esc(venue.venue) + '</p><p>' + esc(venue.style || venue.detail || "合作微醺空间") + '</p><div class="button-row"><a class="secondary" href="https://uri.amap.com/search?keyword=' + encodeURIComponent(query) + '" target="_blank" rel="noopener noreferrer">打开地图导航 ↗</a></div></article>';
+  const distance = venue.distance == null ? "" : '<span class="map-distance">' + (venue.distance < 1 ? Math.round(venue.distance * 1000) + " m" : venue.distance.toFixed(1) + " km") + '</span>';
+  return '<article class="card map-card"><div class="map-card-meta"><span class="chip">' + esc(venue.city || cityName) + '</span>' + distance + '</div><h3>' + esc(venue.name) + '</h3><p>' + esc(venue.venue) + '</p><p>' + esc(venue.style || venue.detail || "合作微醺空间") + '</p>' + (venue.guide ? '<p class="map-guide">' + esc(venue.guide) + '</p>' : '') + '<div class="button-row"><a class="secondary" href="https://uri.amap.com/search?keyword=' + encodeURIComponent(query) + '" target="_blank" rel="noopener noreferrer">打开地图导航 ↗</a></div></article>';
 }
 
 function squarePage() {
@@ -768,6 +1043,7 @@ const views = {
   map: mapPage,
   culture,
   food: () => culture(true),
+  catalog: () => culture(false, true),
   drink: drinkDetail,
   graph,
   recommend,
@@ -832,6 +1108,12 @@ function render() {
   if (media) { media.getTracks().forEach(track => track.stop()); media = null; }
   document.body.dataset.page = page;
   app.innerHTML = views[page](id);
+  if (previous && previous !== page && app.animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    app.animate(
+      [{opacity: 0, transform: "translateY(8px)"}, {opacity: 1, transform: "translateY(0)"}],
+      {duration: 220, easing: "cubic-bezier(.2,.65,.3,1)"}
+    );
+  }
   if (page === "graph") updateAtlas();
   if (page === "drink") loadDrinkComments();
 
@@ -841,9 +1123,9 @@ function render() {
     bar.scrollLeft = activeTag.offsetLeft - bar.offsetLeft - (bar.clientWidth - activeTag.offsetWidth) / 2;
   }
   const parent = {
-    near: "events", after: "events", business: "events", face: "events", event: "events", create: "events", map: "events",
+    near: "events", after: "events", business: "events", face: "events", event: "events", create: "events", map: "culture",
     sober: "square", support: "square", guard: "square", meditate: "square", strength: "square", feedback: "square",
-    graph: "culture", food: "culture", drink: "culture", recommend: "culture", mix: "culture",
+    graph: "culture", food: "culture", catalog: "culture", drink: "culture", recommend: "culture", mix: "culture",
     following: "mine", safety: "mine", protection: "mine", emergency: "mine", estimate: "mine", checkin: "mine",
     shops: "mine", merchant: "mine", vip: "mine", recharge: "mine", coupons: "mine", invite: "mine", review: "mine",
     match: "home", observe: "home",
@@ -1055,6 +1337,15 @@ async function record(button) {
   }
 }
 
+document.addEventListener("pointerover", event => {
+  const step = event.target.closest("[data-history-step]");
+  if (step && !step.contains(event.relatedTarget)) focusHistoryMoment(step.dataset.historyStep);
+});
+document.addEventListener("focusin", event => {
+  const step = event.target.closest("[data-history-step]");
+  if (step) focusHistoryMoment(step.dataset.historyStep);
+});
+
 document.addEventListener("change", event => {
   if (!event.target.matches("[data-atlas-select]")) return;
   atlasSelection = event.target.value;
@@ -1069,15 +1360,20 @@ document.addEventListener("click", async event => {
   else if ("pickCity" in d) { openCityPicker(); }
   else if (d.setCity) { setCity(d.setCity); }
   else if ("geoCity" in d) { locateByDevice(button); }
+  else if ("lbs" in d) { requestLbs(button); }
   else if (d.go) {
     if (d.go.startsWith("/")) { location.href = d.go; return; }
     go(d.go);
   } else if (d.filter) { filter = d.filter; go("events"); }
+  else if (d.cultureRegion) { cultureRegion = d.cultureRegion; cultureCategory = "all"; catalogFilter = "全部"; render(); }
+  else if (d.historyCategory) { cultureCategory = d.historyCategory; render(); }
+  else if (d.historyStep) { focusHistoryMoment(d.historyStep); }
   else if (d.cityScope) { cityScope = d.cityScope; render(); }
   else if (d.kind) { catalogFilter = d.kind; render(); }
-  else if (d.atlasNode || d.atlasFilter) {
+  else if (d.atlasNode || d.atlasFilter || d.atlasLayout) {
     if (d.atlasNode) atlasSelection = d.atlasNode;
     if (d.atlasFilter) atlasFilter = d.atlasFilter;
+    if (d.atlasLayout) atlasLayout = d.atlasLayout;
     updateAtlas();
     if (button.matches(".atlas-link")) $('.atlas-node[aria-pressed="true"]')?.focus({preventScroll: true});
   } else if (d.venueName) {
