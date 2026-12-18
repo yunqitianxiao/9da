@@ -520,11 +520,11 @@ function cultureHistory() {
             <circle class="map-star" cx="421" cy="125" r="5"/><circle class="map-star" cx="622" cy="147" r="5"/>
           </svg>
           ${cultureRegions.map(item => {
-            const drinkCount = state.drinks.filter(drink => cultureRegionForDrink(drink) === item.id).length;
+            const noteCount = item.notes.length;
             return `<button type="button" class="culture-region ${region.id === item.id ? "active" : ""}"
               data-culture-region="${item.id}" aria-pressed="${region.id === item.id}"
               style="--pin-x:${item.x}%;--pin-y:${item.y}%">
-              <i aria-hidden="true"></i><span>${esc(item.name)}</span><small>${drinkCount}款</small>
+              <i aria-hidden="true"></i><span>${esc(item.name)}</span><small>${noteCount}篇</small>
             </button>`;
           }).join("")}
           <div class="map-caption">产地分布示意 · 选择地域查看文化脉络</div>
