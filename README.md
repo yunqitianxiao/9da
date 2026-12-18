@@ -2,9 +2,9 @@
 
 手机端和电脑管理端共用 Flask + SQLite。首页 /，后台 /admin。
 
-## Android 1.6
+## Android 1.9
 
-当前 Android 源码版本为 1.9。客户端固定连接云服务器并加载网页，连接失败时可以重试。
+当前 Android 源码版本为 1.9，可下载 [jiuda-v1.9.apk](jiuda-v1.9.apk)。客户端固定连接云服务器并加载网页，连接失败时可以重试。
 
 本次构建使用 Gradle 9.6、Android Studio 自带的 JBR 25 和 Android SDK 36。在 `android/` 目录运行 `gradle assembleDebug lintDebug`。构建输出 `android/build/outputs/apk/debug/jiuda-android-debug.apk`。将构建结果保存为项目根目录下的 `jiuda-v1.9.apk`，即可通过网页下载。前端更新随网站部署生效。
 
