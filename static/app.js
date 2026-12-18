@@ -488,8 +488,9 @@ function cultureHistory() {
     : region.notes.filter(note => note.category === cultureCategory);
   const categories = [
     {id:"all", label:"全部脉络"},
-    ...region.categories,
+    ...region.categories.filter(category => region.notes.some(note => note.category === category.id)),
   ];
+  const visibleNotes = notes.length ? notes : region.notes;
   return `<section class="heritage-head">
       <div>
         <div class="eyebrow">PLACE · CRAFT · TABLE</div>
@@ -519,11 +520,11 @@ function cultureHistory() {
             <circle class="map-star" cx="421" cy="125" r="5"/><circle class="map-star" cx="622" cy="147" r="5"/>
           </svg>
           ${cultureRegions.map(item => {
-            const count = item.notes.length;
+            const drinkCount = state.drinks.filter(drink => cultureRegionForDrink(drink) === item.id).length;
             return `<button type="button" class="culture-region ${region.id === item.id ? "active" : ""}"
               data-culture-region="${item.id}" aria-pressed="${region.id === item.id}"
               style="--pin-x:${item.x}%;--pin-y:${item.y}%">
-              <i aria-hidden="true"></i><span>${esc(item.name)}</span><small>${count}篇</small>
+              <i aria-hidden="true"></i><span>${esc(item.name)}</span><small>${drinkCount}款</small>
             </button>`;
           }).join("")}
           <div class="map-caption">产地分布示意 · 选择地域查看文化脉络</div>
@@ -544,7 +545,7 @@ function cultureHistory() {
             data-history-category="${category.id}" aria-pressed="${cultureCategory === category.id}">${esc(category.label)}</button>`).join("")}
         </div>
         <div class="heritage-timeline" id="culture-history-timeline" aria-live="polite">
-          ${notes.map((note, index) => `<article class="heritage-moment" id="heritage-moment-${index}" data-history-moment="${index}">
+          ${visibleNotes.map((note, index) => `<article class="heritage-moment" id="heritage-moment-${index}" data-history-moment="${index}" style="--history-index:${index}">
             <button type="button" class="heritage-step" data-history-step="${index}" aria-label="定位第 ${index + 1} 段：${esc(note.title)}">
               <span>${String(index + 1).padStart(2, "0")}</span>
             </button>
