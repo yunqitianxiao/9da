@@ -3,23 +3,46 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#f7f2ef">
+  <meta name="theme-color" content="#fbf8f3">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="酒搭">
   <title>酒搭 · Deepdrink</title>
+  <link rel="icon" href="/static/jiuda.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/jiuda-192.png">
+  <link rel="manifest" href="/static/site.webmanifest">
+  <link rel="preload" as="font" type="font/woff2" href="/static/jiuda-serif.woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/atlas.css">
   <script src="/static/atlas.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
-  <header class="top glass"><div class="top-inner">
-    <a class="brand" href="#home"><span class="brand-mark">酒</span><span>酒搭<small>DEEPDRINK</small></span></a>
-    <button class="location" data-go="map">⌖ 成都</button>
-    <div class="top-actions"><button class="icon-button" data-go="invite" aria-label="扫码分享" data-icon="qr"></button><button class="avatar" data-go="mine" aria-label="我的">搭</button></div>
-  </div></header>
-  <main id="app" class="shell" aria-live="polite"><p class="panel">正在载入酒搭…</p></main>
-  <nav id="dock" class="dock glass" aria-label="主导航"></nav>
-  <dialog id="modal" class="glass"><form method="dialog" class="dialog-head"><strong id="dialog-title"></strong><button class="icon-button" aria-label="关闭">×</button></form><div id="dialog-body"></div></dialog>
+  <header class="top">
+    <div class="top-inner">
+      <div class="identity">
+        <a class="brand" href="#home" aria-label="酒搭首页">
+          <img src="/static/jiuda.svg" width="42" height="42" alt="">
+          <span>酒搭<small>DEEPDRINK</small></span>
+        </a>
+        <button id="city-trigger" class="location" type="button" data-pick-city aria-haspopup="dialog" aria-label="切换城市">
+          <span data-icon="pin"></span><span id="city-label">成都</span><span data-icon="down"></span>
+        </button>
+      </div>
+      <nav id="dock" class="dock" aria-label="主导航"></nav>
+      <div class="top-actions">
+        <button class="icon-button" type="button" data-go="invite" aria-label="扫码分享" title="扫码分享" data-icon="qr"></button>
+        <a class="download" href="/download/jiuda.apk" download="jiuda.apk" aria-label="下载酒搭 Android 客户端"><span data-icon="download"></span>下载 App</a>
+        <button class="icon-button care" type="button" data-go="safety" aria-label="安全守护" title="安全守护" data-icon="shield"></button>
+      </div>
+    </div>
+  </header>
+  <main id="app" class="shell" aria-live="polite">
+    <div class="splash" role="status"><img src="/static/jiuda.svg" alt="" width="72" height="72">正在载入酒搭…</div>
+  </main>
+  <dialog id="modal" aria-labelledby="dialog-title">
+    <form method="dialog" class="dialog-head"><strong id="dialog-title"></strong><button class="icon-button" aria-label="关闭" data-icon="close"></button></form>
+    <div id="dialog-body"></div>
+  </dialog>
   <div role="status" id="toast"></div>
 </body>
 </html>

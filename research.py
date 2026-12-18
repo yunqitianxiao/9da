@@ -4,7 +4,10 @@ import json
 import math
 import os
 from pathlib import Path
+import secrets
 import sys
+from threading import Lock
+import time
 
 ROOT = Path(os.environ.get("JIUDA_FACEPHYS_ROOT", Path(__file__).resolve().parent.parent / "facephys-local"))
 UPSTREAM_ROOT = Path(os.environ.get("JIUDA_FACEPHYS_UPSTREAM", ROOT.parent / "FacePhys-Release"))
@@ -35,10 +38,11 @@ def assets_ready():
 def load_pipeline():
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from analyze import cv2, np
+    from analyze import cv2, np, pulse_peak
+    from camera import face_boxes
     from dif_tree_models import predict as tree_predict
     from dif_trees import rgb_features
-    from intoxication import FaceWindow, PULSE, VISUAL, video_windows
+    from intoxication import FPS, FRAMES, FaceWindow, PULSE, VISUAL, video_windows
     import joblib
 
     camera_bundle = joblib.load(TREES_DIR / "camera-gbdt.joblib")
@@ -47,6 +51,10 @@ def load_pipeline():
     return {
         "cv2": cv2,
         "np": np,
+        "pulse_peak": pulse_peak,
+        "face_boxes": face_boxes,
+        "FPS": FPS,
+        "FRAMES": FRAMES,
         "FaceWindow": FaceWindow,
         "PULSE": PULSE,
         "VISUAL": VISUAL,
@@ -264,3 +272,197 @@ def overview():
         "archives": archives,
         "sources": sources,
     }
+
+
+_STREAM_LOCK = Lock()
+_STREAM_SESSIONS = {}
+_MODEL_LOCK = Lock()
+_SHARED_WINDOW = None
+_STREAM_TTL = 90.0
+
+
+def _shared_window():
+    global _SHARED_WINDOW
+    with _MODEL_LOCK:
+        if _SHARED_WINDOW is None:
+            pipe = load_pipeline()
+            pipe["cv2"].setNumThreads(1)
+            _SHARED_WINDOW = pipe["FaceWindow"]()
+        return _SHARED_WINDOW
+
+
+class _StreamSession:
+    def __init__(self, initial_state):
+        self.lock = Lock()
+        self.initial_state = initial_state
+        self.reset()
+        self.last_active = time.monotonic()
+
+    def reset(self):
+        self.samples = []
+        self.wave = []
+        self.state = self.initial_state
+        self.box = None
+        self.miss_count = 0
+        self.frames_since_infer = 0
+        self.last_result = None
+
+
+def _cleanup_streams():
+    now = time.monotonic()
+    stale = [sid for sid, sess in _STREAM_SESSIONS.items() if now - sess.last_active > _STREAM_TTL]
+    for sid in stale:
+        _STREAM_SESSIONS.pop(sid, None)
+
+
+def start_stream():
+    if not PULSE_ENABLED or not assets_ready():
+        raise ValueError("rPPG 脉搏分析未启用。")
+    win = _shared_window()
+    pipe = load_pipeline()
+    with _STREAM_LOCK:
+        _cleanup_streams()
+        if len(_STREAM_SESSIONS) >= 24:
+            oldest = min(_STREAM_SESSIONS, key=lambda k: _STREAM_SESSIONS[k].last_active)
+            _STREAM_SESSIONS.pop(oldest, None)
+        sid = secrets.token_hex(12)
+        _STREAM_SESSIONS[sid] = _StreamSession(win.state)
+    return {
+        "session_id": sid,
+        "fps": int(pipe["FPS"]),
+        "target_frames": int(pipe["FRAMES"]),
+        "min_bpm_frames": 45,
+    }
+
+
+def stop_stream(session_id):
+    with _STREAM_LOCK:
+        _STREAM_SESSIONS.pop(session_id, None)
+
+
+def push_stream_frames(session_id, frame_bytes_list):
+    with _STREAM_LOCK:
+        _cleanup_streams()
+        sess = _STREAM_SESSIONS.get(session_id)
+    if sess is None:
+        raise ValueError("实时检测会话已过期，请重新开始。")
+
+    pipe = load_pipeline()
+    win = _shared_window()
+    cv2 = pipe["cv2"]
+    np = pipe["np"]
+    fps = int(pipe["FPS"])
+    target_frames = int(pipe["FRAMES"])
+    dt = np.float32(1.0 / fps)
+
+    with sess.lock:
+        sess.last_active = time.monotonic()
+        face_detected = False
+        norm_box = None
+        status_msg = "请正对镜头保持稳定"
+
+        for raw in frame_bytes_list:
+            if not raw:
+                continue
+            buf = np.frombuffer(raw, dtype=np.uint8)
+            frame = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+            if frame is None or frame.size == 0:
+                continue
+            fh, fw = frame.shape[:2]
+            with _MODEL_LOCK:
+                boxes = pipe["face_boxes"](win.detector, frame)
+            if len(boxes) != 1:
+                sess.miss_count += 1
+                if sess.miss_count >= 8:
+                    sess.reset()
+                    status_msg = "未检测到单人正脸，请保持单人正对镜头" if len(boxes) == 0 else "检测到多张人脸，请保持单人入镜"
+                continue
+
+            box = boxes[0]
+            if sess.box is not None:
+                shift = float(np.linalg.norm((box[:2] + box[2:] / 2) - (sess.box[:2] + sess.box[2:] / 2)))
+                if shift > 0.65 * float(sess.box[2]):
+                    sess.reset()
+            sess.box = box if sess.box is None else 0.65 * sess.box + 0.35 * box
+            x, y, w, h = np.rint(sess.box).astype(int)
+            crop = frame[max(0, y):y + h, max(0, x):x + w]
+            if not crop.size:
+                sess.miss_count += 1
+                continue
+
+            small = cv2.resize(crop, (36, 36), interpolation=cv2.INTER_AREA)
+            lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB)
+            rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
+            redness = float(np.median(lab[18:27, 9:27, 1])) - 128.0
+            rgb_f = rgb.astype(np.float32) / 255.0
+
+            with _MODEL_LOCK:
+                val, next_state = win.model(rgb_f, sess.state, dt=dt)
+            sess.state = next_state
+            sess.samples.append((rgb, redness))
+            sess.wave.append(float(val))
+            if len(sess.samples) > target_frames:
+                sess.samples = sess.samples[-target_frames:]
+                sess.wave = sess.wave[-target_frames:]
+            sess.miss_count = 0
+            sess.frames_since_infer += 1
+            face_detected = True
+            norm_box = [
+                round(max(0.0, float(sess.box[0]) / fw), 4),
+                round(max(0.0, float(sess.box[1]) / fh), 4),
+                round(min(1.0, float(sess.box[2]) / fw), 4),
+                round(min(1.0, float(sess.box[3]) / fh), 4),
+            ]
+            status_msg = "已锁定正脸，实时采集脉搏信号中"
+
+        n_frames = len(sess.samples)
+        bpm = None
+        share = 0.0
+        if len(sess.wave) >= 45:
+            wave_arr = np.asarray(sess.wave, dtype=np.float64)
+            if np.isfinite(wave_arr).all():
+                bpm, share = pipe["pulse_peak"](wave_arr, fps)
+
+        if n_frames >= target_frames and (sess.last_result is None or sess.frames_since_infer >= 30):
+            faces, redness_list = zip(*sess.samples)
+            images = np.asarray(faces, dtype=np.float32) / 255.0
+            motion = np.mean(np.abs(np.diff(images, axis=0)), axis=(1, 2, 3))
+            signal_vals = [
+                float(np.median(redness_list)),
+                float(np.percentile(redness_list, 75) - np.percentile(redness_list, 25)),
+                float(np.median(motion)),
+                float(np.percentile(motion, 90)),
+                float(bpm) if bpm is not None and share >= 0.45 else float(np.nan),
+                float(share),
+            ]
+            feats = np.r_[pipe["rgb_features"](list(faces)), signal_vals]
+            bundle = pipe["camera_bundle"]
+            _, score = pipe["tree_predict"](bundle, feats)
+            pulse_ok = bpm is not None and math.isfinite(bpm) and share >= 0.45
+            pulse_quality = "实时信号稳定" if pulse_ok else "信号较弱（已用面部视觉与脉搏残余特征补全）"
+            sess.last_result = _format_prediction(
+                score=score,
+                threshold=float(bundle["threshold"]),
+                bpm=bpm if pulse_ok else None,
+                peak_share=share,
+                features=feats,
+                model_name=f"Camera {bundle['name']}",
+                mode="实时流式清华微面 FacePhys rPPG + RGB + GBDT",
+                pulse_quality=pulse_quality,
+            )
+            sess.frames_since_infer = 0
+            status_msg = "实时分析已出结果，持续监测中"
+
+        return {
+            "session_id": session_id,
+            "face_detected": face_detected,
+            "face_box": norm_box,
+            "frames": n_frames,
+            "target_frames": target_frames,
+            "progress": min(100, round(n_frames / target_frames * 100)),
+            "live_bpm": round(float(bpm), 1) if bpm is not None and math.isfinite(bpm) else None,
+            "pulse_peak_share": round(float(share), 4) if share is not None and math.isfinite(share) else None,
+            "wave_tail": [round(float(v), 4) for v in sess.wave[-60:] if math.isfinite(v)],
+            "message": status_msg,
+            "result": sess.last_result,
+        }

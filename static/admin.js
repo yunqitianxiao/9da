@@ -17,6 +17,7 @@ function step(record) {
   return (options[record.kind]||[]).filter(([id])=>id!==record.status).map(([id,label])=>'<button class="tag" data-id="'+esc(record.id)+'" data-kind="'+esc(record.kind)+'" data-status="'+id+'">'+label+'</button>').join(" ");
 }
 function render() {
+  document.body.classList.remove("signed-out");
   links.innerHTML=Object.entries(categories).map(([key,label])=>'<button data-tab="'+key+'" class="'+(key===chosen?"active":"")+'">'+label+'</button>').join("");
   const records=data.items.filter(record=>!chosen || chosen===record.kind);
   const details=record=>[record.body.location,record.body.when,record.body.venue,record.body.contact,record.body.detail,record.body.yuan&&"¥"+record.body.yuan].filter(Boolean).map(esc).join(" · ");
@@ -24,12 +25,13 @@ function render() {
   body.innerHTML='<div class="admin-summary">'+["event","merchant","join","guard"].map(kind=>'<div class="panel"><small>'+categories[kind]+'</small><strong>'+(data.counts[kind]||0)+'</strong></div>').join("")+
     '</div><section class="panel"><div class="section-head"><h2>'+categories[chosen]+'</h2><button class="secondary" data-refresh>刷新</button></div><div class="admin-table"><table>'+
     '<thead><tr><th>标题</th><th>类型</th><th>状态</th><th>详情</th><th>操作</th></tr></thead><tbody>'+
-    records.map(record=>'<tr><td>'+esc(record.title)+'</td><td>'+esc(categories[record.kind]||record.kind)+'</td><td><span class="chip">'+esc(statuses[record.status]||record.status)+'</span></td><td>'+details(record)+'</td><td>'+step(record)+'</td></tr>').join("")+seeds+
+    records.map(record=>'<tr><td>'+esc(record.title)+'</td><td>'+esc(categories[record.kind]||record.kind)+'</td><td><span class="chip" data-state="'+esc(record.status)+'">'+esc(statuses[record.status]||record.status)+'</span></td><td>'+details(record)+'</td><td>'+step(record)+'</td></tr>').join("")+seeds+
     '</tbody></table></div>'+(!records.length&&!seeds?'<p>暂无记录。</p>':'')+'<p id="admin-error" role="status"></p></section>';
 }
 function login(message) {
+  document.body.classList.add("signed-out");
   signout.hidden=true; links.innerHTML="";
-  body.innerHTML='<div class="panel admin-login"><h2>管理员登录</h2><form id="login"><label class="field">管理密钥<input name="token" type="password" autocomplete="current-password" required></label><button class="btn">登录</button><p role="status">'+esc(message)+'</p></form></div>';
+  body.innerHTML='<div class="panel admin-login"><div class="eyebrow">DEEPDRINK ADMIN</div><h1>酒搭管理端</h1><form id="login"><label class="field">管理密钥<input name="token" type="password" autocomplete="current-password" required></label><button class="btn">管理员登录</button><p role="status">'+esc(message)+'</p></form></div>';
 }
 async function refresh() {data=await api("/api/admin");signout.hidden=false;render();}
 document.addEventListener("submit",async event=>{
@@ -43,7 +45,7 @@ document.addEventListener("click",async event=>{
   const d=button.dataset;
   try {
     if(button===signout){await api("/api/admin/logout",{});login("");}
-    if("tab" in d){chosen=d.tab;render();}
+    if("tab" in d){chosen=d.tab;render();links.querySelector(".active")?.scrollIntoView({block:"nearest", inline:"nearest"});}
     if("refresh" in d)await refresh();
     if(d.id){button.disabled=true;await api("/api/admin/moderate",{id:d.id,kind:d.kind,status:d.status});await refresh();}
   }catch(error){const status=document.querySelector("#admin-error");if(status)status.textContent=error.message;else login(error.message);}

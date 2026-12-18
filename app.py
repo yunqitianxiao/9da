@@ -1,3 +1,4 @@
+import base64
 from datetime import datetime, timezone
 from functools import wraps
 import hmac
@@ -14,11 +15,14 @@ import time
 from urllib.request import Request, urlopen
 from urllib.parse import urlsplit
 
-from flask import Flask, Response, abort, jsonify, render_template, request, session
+from flask import Flask, Response, abort, jsonify, render_template, request, send_file, session
 
 from catalog import DRINKS, EVENTS, PEOPLE, VENUES
 from recommendation import recommend
-from research import DATASET_ROOT, PULSE_ENABLED, assets_ready, classify, overview, predict_fusion_source
+from research import (
+    DATASET_ROOT, PULSE_ENABLED, assets_ready, classify, overview,
+    predict_fusion_source, push_stream_frames, start_stream, stop_stream,
+)
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("JIUDA_DATA", ROOT / "data"))
@@ -132,6 +136,88 @@ def admin():
     return render_template("admin.html")
 
 
+@app.get("/download/jiuda.apk")
+def download_apk():
+    apks = sorted(ROOT.glob("jiuda-v*.apk"), reverse=True)
+    if not apks:
+        abort(404)
+    return send_file(apks[0], mimetype="application/vnd.android.package-archive",
+                     as_attachment=True, download_name="jiuda.apk")
+
+
+@app.get("/download/jiuda.ipa")
+def download_ipa():
+    package = ROOT / "jiuda.ipa"
+    if not package.is_file():
+        abort(404)
+    return send_file(package, mimetype="application/octet-stream", as_attachment=True)
+
+
+@app.get("/download/jiuda-ios.mobileconfig")
+def download_ios_webclip():
+    base = (PUBLIC_URL or request.host_url.rstrip("/")).rstrip("/") + "/"
+    icon_path = ROOT / "static" / "jiuda-192.png"
+    icon_b64 = base64.b64encode(icon_path.read_bytes()).decode("ascii") if icon_path.is_file() else ""
+    icon_xml = f"\n            <key>Icon</key>\n            <data>{icon_b64}</data>" if icon_b64 else ""
+    plist = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>PayloadContent</key>
+    <array>
+        <dict>
+            <key>FullScreen</key>
+            <true/>{icon_xml}
+            <key>IgnoreManifestScope</key>
+            <true/>
+            <key>IsRemovable</key>
+            <true/>
+            <key>Label</key>
+            <string>酒搭</string>
+            <key>PayloadDescription</key>
+            <string>将酒搭 · Deepdrink 添加到 iPhone 主屏幕，全屏启动</string>
+            <key>PayloadDisplayName</key>
+            <string>酒搭主屏幕应用</string>
+            <key>PayloadIdentifier</key>
+            <string>cn.ylf.jiuda.webclip</string>
+            <key>PayloadType</key>
+            <string>com.apple.webClip.managed</string>
+            <key>PayloadUUID</key>
+            <string>7B6E6C1D-3B89-4E3A-9C9C-1F2A8D6B4E11</string>
+            <key>PayloadVersion</key>
+            <integer>1</integer>
+            <key>Precomposed</key>
+            <true/>
+            <key>URL</key>
+            <string>{base}</string>
+        </dict>
+    </array>
+    <key>PayloadDescription</key>
+    <string>安装后将在 iPhone 主屏幕生成「酒搭」全屏应用图标（可随时在设置中移除）</string>
+    <key>PayloadDisplayName</key>
+    <string>酒搭 · Deepdrink (iOS)</string>
+    <key>PayloadIdentifier</key>
+    <string>cn.ylf.jiuda.profile</string>
+    <key>PayloadOrganization</key>
+    <string>酒搭 Deepdrink</string>
+    <key>PayloadRemovalDisallowed</key>
+    <false/>
+    <key>PayloadType</key>
+    <string>Configuration</string>
+    <key>PayloadUUID</key>
+    <string>3F9C2B4E-7D12-4A88-A5E1-8C4B2D9E6F22</string>
+    <key>PayloadVersion</key>
+    <integer>1</integer>
+</dict>
+</plist>
+"""
+    return Response(
+        plist,
+        mimetype="application/x-apple-aspen-config",
+        headers={"Content-Disposition": 'attachment; filename="jiuda-ios.mobileconfig"'},
+    )
+
+
 @app.get("/qr.png")
 def qr_code():
     import cv2
@@ -178,7 +264,7 @@ def state():
         merchants=[{"name": row["title"], "venue": row["body"]["venue"],
                     "style": row["body"]["detail"]} for row in merchants],
         mine=list(map(public, mine)), totals=totals, invite=owner[:10],
-        pulse=pulse_available(), delivery=bool(WEBHOOK), share=PUBLIC_URL or request.host_url.rstrip("/"))
+        pulse=pulse_available(), delivery=bool(WEBHOOK), ios_package=(ROOT / "jiuda.ipa").is_file(), share=PUBLIC_URL or request.host_url.rstrip("/"))
 
 
 def field(data, key, maximum=140):
@@ -250,7 +336,7 @@ def action(action):
                 if current:
                     if action in {"join", "follow"}:
                         con.execute("UPDATE items SET status='cancelled' WHERE id=?", (current["id"],))
-                        return jsonify(message="已取消。")
+                        return jsonify(message="已移除好友。" if action == "follow" else "已取消。")
                     return jsonify(message="已经登记。")
                 if action == "join":
                     joined = con.execute("SELECT count(*) FROM items WHERE kind='join' AND status='active' "
@@ -324,7 +410,7 @@ def action(action):
             else:
                 abort(404)
             new = write(con, action, title, body, status)
-        return jsonify(message="已保存。", item=public(new))
+        return jsonify(message="已添加好友。" if action == "follow" else "已保存。", item=public(new))
     except ValueError as error:
         return jsonify(error=str(error)), 400
 
@@ -437,6 +523,68 @@ def observe():
         PREDICT_LOCK.release()
 
 
+@app.post("/api/research/stream/start")
+def research_stream_start():
+    if not pulse_available():
+        return jsonify(error="此入口尚未启用完整的脉搏分析。"), 503
+    data = request.get_json(silent=True) or {}
+    if data.get("consent") not in (True, 1, "1"):
+        return jsonify(error="请确认本人自愿开启实时摄像头采集。"), 400
+    try:
+        return jsonify(start_stream())
+    except ValueError as error:
+        return jsonify(error=str(error)), 422
+    except Exception:
+        app.logger.exception("Research stream start failed")
+        return jsonify(error="无法初始化实时检测会话。"), 503
+
+
+@app.post("/api/research/stream/push")
+def research_stream_push():
+    if not pulse_available():
+        return jsonify(error="此入口尚未启用完整的脉搏分析。"), 503
+    session_id = request.form.get("session_id")
+    frame_bytes = []
+    if session_id:
+        for file in request.files.getlist("frames"):
+            raw = file.read()
+            if raw:
+                frame_bytes.append(raw)
+    else:
+        data = request.get_json(silent=True) or {}
+        session_id = data.get("session_id")
+        for b64 in data.get("frames", []):
+            if isinstance(b64, str) and b64:
+                if "," in b64:
+                    b64 = b64.split(",", 1)[1]
+                try:
+                    frame_bytes.append(base64.b64decode(b64))
+                except Exception:
+                    continue
+    if not isinstance(session_id, str) or not re.fullmatch(r"[0-9a-f]{16,40}", session_id):
+        return jsonify(error="无效的实时检测会话。"), 400
+    if not frame_bytes:
+        return jsonify(error="未收到视频帧。"), 400
+    if len(frame_bytes) > 45:
+        frame_bytes = frame_bytes[:45]
+    try:
+        return jsonify(push_stream_frames(session_id, frame_bytes))
+    except ValueError as error:
+        return jsonify(error=str(error)), 422
+    except Exception:
+        app.logger.exception("Research stream push failed")
+        return jsonify(error="实时分析帧处理失败。"), 503
+
+
+@app.post("/api/research/stream/stop")
+def research_stream_stop():
+    data = request.get_json(silent=True) or {}
+    session_id = data.get("session_id", "")
+    if isinstance(session_id, str) and session_id:
+        stop_stream(session_id)
+    return jsonify(ok=True)
+
+
 @app.post("/api/recommend")
 def drink_recommendation():
     data = request.get_json(silent=True)
@@ -445,6 +593,7 @@ def drink_recommendation():
     try:
         budget = number(data, "budget", 1, 3000)
         mode, flavor, kind, context = (field(data, key, 40) for key in ("mode", "flavor", "kind", "context"))
+        city = field(data, "city", 20) if isinstance(data.get("city"), str) and data.get("city").strip() else "成都"
         if (mode not in ("单智能体 · 偏好排序", "多智能体 · 分歧与投票")
                 or flavor not in ("果香", "醇厚", "清爽")
                 or kind not in ("都可以", "无酒精", "蒸馏", "发酵")
@@ -452,7 +601,7 @@ def drink_recommendation():
             raise ValueError("请选择有效的推荐偏好。")
     except ValueError as error:
         return jsonify(error=str(error)), 400
-    return jsonify(recommend(mode, flavor, kind, budget, context))
+    return jsonify(recommend(mode, flavor, kind, budget, context, city=city))
 
 
 @app.post("/api/history-estimate")

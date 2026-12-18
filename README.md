@@ -2,6 +2,14 @@
 
 手机端和电脑管理端共用 Flask + SQLite。首页 /，后台 /admin。
 
+## Android 1.6
+
+当前 Android 源码版本为 1.9。客户端固定连接云服务器并加载网页，连接失败时可以重试。
+
+本次构建使用 Gradle 9.6、Android Studio 自带的 JBR 25 和 Android SDK 36。在 `android/` 目录运行 `gradle assembleDebug lintDebug`。构建输出 `android/build/outputs/apk/debug/jiuda-android-debug.apk`。将构建结果保存为项目根目录下的 `jiuda-v1.9.apk`，即可通过网页下载。前端更新随网站部署生效。
+
+桌面图标使用分层矢量图，支持系统主题单色图标。可查看[图标与 Android 界面](design/jiuda-v1.6.png)、[电脑首页](design/desktop.png)和[素材说明](design/素材说明.md)。
+
 ## 启动
 
     cd /home/ylf/jiuda
@@ -14,7 +22,7 @@
 ## 进阶入口
 
 - 酒文化 → 风味知识图谱，也可直接访问 `/#graph`。内圈是饮品照片，外圈是工艺、风味、产地和搭餐。风味亲缘按三项人工目录刻度的欧氏距离计算，阈值为 0.50。
-- 酒文化 → 酒饮推荐，可切换单智能体和多智能体。首页 → 安全工具提供宿醉保护、镜头研究和历史摄入拟合。
+- 酒文化 → AI 酒饮推荐，可切换单智能体和多智能体。首页 → 安全守护提供宿醉保护、镜头研究和历史摄入拟合。
 
 ## 模型与集成
 
@@ -26,3 +34,9 @@
 - 月度会员 ¥28、充值和领券为演示登记，没有支付。匹配和记录使用浏览器身份。正式上线需要配置账户、支付和实际的联系服务。
 
 在本机做受控离线研究时，可用 JIUDA_LOCAL_RESEARCH=1 启动默认环回地址，检查完整 FacePhys + GBDT。该选项仅在本机请求有效。
+
+## iPhone 和 iPad
+
+使用 Safari 打开证书有效的 HTTPS 服务地址，可以直接使用实时检测。需要桌面图标时，从 Safari 分享菜单选择「添加到主屏幕」。网页也保留了 Web Clip 描述文件下载。
+
+原生 iOS 工程定义在 `ios/project.yml`。在装有 Xcode 和 XcodeGen 的 Mac 上执行 `cd ios && xcodegen generate`，然后打开 `Jiuda.xcodeproj`。在 Signing & Capabilities 选择签名团队，连接 iPhone 调试，或通过 Product → Archive 归档，再从 Organizer 按你的分发方式导出。iOS 客户端固定连接云服务器并使用系统的 HTTPS 证书校验。

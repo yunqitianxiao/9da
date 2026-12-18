@@ -1,0 +1,9 @@
+<resources>
+    <style name="JiudaTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FBF8F3</item>
+        <item name="android:statusBarColor">#FBF8F3</item>
+        <item name="android:navigationBarColor">#FFFDF9</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">#9C1E3B</item>
+    </style>
+</resources>

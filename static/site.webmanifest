@@ -1,0 +1,14 @@
+{
+  "name": "酒搭 · Deepdrink",
+  "short_name": "酒搭",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#fbf8f3",
+  "theme_color": "#fbf8f3",
+  "icons": [
+    {"src": "jiuda-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+    {"src": "jiuda-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}

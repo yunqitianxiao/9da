@@ -1,0 +1,20 @@
+name: Jiuda
+options:
+  deploymentTarget:
+    iOS: '16.0'
+targets:
+  Jiuda:
+    type: application
+    platform: iOS
+    sources:
+      - JiudaApp.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.ylf.jiuda
+        MARKETING_VERSION: '1.9'
+        CURRENT_PROJECT_VERSION: '10'
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: 酒搭
+        INFOPLIST_KEY_NSCameraUsageDescription: 用于你主动开启的实时 rPPG 摄像头检测。
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        SWIFT_VERSION: '5.0'

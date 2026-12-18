@@ -16,22 +16,25 @@ DRINKS = [
     dict(id="oolong_spark", name="冷萃乌龙气泡茶", place="福建武夷山", kind="无酒精", flavor="清爽", price=22, axes=[.00,.28,.76], food="清蒸鱼、椒麻鸡", story="岩茶冷萃保留兰花香与茶多酚，注入气泡后如起泡酒般爽口，零酒精零负担。"),
 ]
 
-PEOPLE = [
-    dict(id="lin", name="林间晚风", initial="林", area="玉林", vibe="聊天", flavor="清爽", score=98, manners=96, positive=24, improve="及时确认到场时间"),
-    dict(id="song", name="松间有雾", initial="松", area="东郊记忆", vibe="音乐", flavor="果香", score=96, manners=97, positive=17, improve="提前说明饮品偏好"),
-    dict(id="mi", name="米酒研究员", initial="米", area="春熙路", vibe="品鉴", flavor="醇厚", score=94, manners=95, positive=12, improve="提前共享活动地点"),
-    dict(id="you", name="有柚", initial="柚", area="玉林", vibe="聊天", flavor="果香", score=99, manners=99, positive=31, improve="暂无建议"),
-]
+PEOPLE = []
 
 VENUES = [
-    dict(name="巷口微醺小馆", area="玉林", venue="玉林西路", style="小馆 · 有无酒精选"),
-    dict(name="东郊夜航", area="东郊记忆", venue="东郊记忆创意园", style="音乐 · 精酿"),
-    dict(name="杯里山色", area="春熙路", venue="春熙路商圈", style="餐酒 · 川味下酒菜"),
+    dict(name="巷口微醺小馆", city="成都", area="玉林", venue="玉林西路", style="小馆 · 含无酒精特调"),
+    dict(name="东郊夜航", city="成都", area="东郊记忆", venue="东郊记忆创意园", style="音乐 · 精酿酒馆"),
+    dict(name="杯里山色", city="成都", area="春熙路", venue="春熙路商圈", style="餐酒 · 风土下酒菜"),
+    dict(name="琥珀客厅", city="上海", area="静安", venue="富民路街区", style="威士忌 · 清酒沙龙"),
+    dict(name="北平风土局", city="北京", area="三里屯", venue="亮马河畔", style="自然酒 · 慢聊餐吧"),
+    dict(name="南国柑橘社", city="广州", area="珠江新城", venue="六运小区", style="果味精酿 · 粤式小食"),
+    dict(name="湖畔桂酿", city="杭州", area="西湖", venue="南山路", style="米酒 · 茶酒特调"),
+    dict(name="江畔琥珀", city="重庆", area="观音桥", venue="北仓文创街区", style="江湖餐酒 · 晚风露台"),
+    dict(name="湾风精酿站", city="深圳", area="南山", venue="华侨城创意园", style="精酿 · 零酒精气泡茶"),
+    dict(name="海风麦芽屋", city="青岛", area="市南", venue="奥帆中心海滨长廊", style="鲜啤 · 无酒精果味特调"),
+    dict(name="五四晚风露台", city="青岛", area="五四广场", venue="香港中路商圈", style="海景餐酒 · 慢聊清吧"),
+    dict(name="麓山茶酒社", city="长沙", area="岳麓", venue="后湖艺术园", style="果酒 · 湘味下酒小食"),
+    dict(name="黎黄陂微醺馆", city="武汉", area="江岸", venue="黎黄陂路历史街区", style="精酿 · 汉口老街清吧"),
+    dict(name="大雁塔桂酿坊", city="西安", area="曲江", venue="大唐不夜城旁", style="米酒 · 陕味餐酒"),
+    dict(name="颐和梧桐小馆", city="南京", area="鼓楼", venue="颐和路公馆区", style="自然酒 · 江南小食"),
+    dict(name="平江桂花酒肆", city="苏州", area="姑苏", venue="平江路水巷", style="桂花米酒 · 苏式茶点"),
 ]
 
-EVENTS = [
-    dict(id="e1", title="玉林巷尾 · 晚风小酌", location="成都 · 玉林西路", when="周五 19:30", kind="附近组局", seats=6, art="whisky", detail="餐酒搭配、轻松聊天，茶和无酒精饮品也欢迎。"),
-    dict(id="e2", title="草莓音乐节 · 成都站", location="成都 · 会场示例", when="演示活动", kind="音乐节", seats=8, art="spritz", detail="示例活动，只用于体验会场匹配、散场组局与应急入口。"),
-    dict(id="e3", title="绍兴黄酒与糟味小菜", location="成都 · 杯里山色", when="周六 18:30", kind="商家活动", seats=10, art="huangjiu", detail="讲解米酒的酿造风味，搭配糟味小菜与温茶。"),
-    dict(id="e4", title="散场后一起吃点东西", location="成都 · 东郊记忆", when="周六 22:00", kind="散场组局", seats=5, art="redwine", detail="散场结伴，先选公共集合点，提供无酒精选项。"),
-]
+EVENTS = []
