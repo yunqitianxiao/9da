@@ -4,6 +4,12 @@
 /* 站酷快乐体（ZCOOL KuaiLe），SIL OFL 1.1，许可见 fonts/ZCOOLKuaiLe-OFL.txt。
    完整字库（含 GB2312 全部 6766 个汉字），本地加载，不依赖 Google。 */
 @font-face {
+  font-family: "Jiuda Sans";            /* 正文：Noto Sans SC 可变字重，精简到常用 7000 字（SIL OFL） */
+  src: url("fonts/jiuda-sans.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
   font-family: "Jiuda KuaiLe";
   src: url("fonts/jiuda-kuaile.woff2") format("woff2");
   font-weight: 400;
@@ -30,7 +36,7 @@
   --line: rgba(35, 31, 28, .07);
   --display: "Jiuda KuaiLe", "ZCOOL KuaiLe", "Yuanti SC", "PingFang SC", sans-serif;
   /* 正文用系统字体：安卓自带 Noto Sans CJK（即设计稿的 Noto Sans SC），苹果用苹方，Windows 用雅黑 */
-  --sans: "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --sans: "Jiuda Sans", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
   --phone: 430px;
   --tabbar-space: 104px;
 }
