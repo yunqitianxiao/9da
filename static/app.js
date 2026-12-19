@@ -1157,18 +1157,15 @@ function observe() {
   setTimeout(ensureResearchMeta, 0);
   const canLive = Boolean(navigator.mediaDevices?.getUserMedia);
   const httpWarn = !canLive && location.protocol === "http:" && !["localhost", "127.0.0.1"].includes(location.hostname);
-  return heading("实时微醺检测", "打开前置摄像头实时流式提取 rPPG 脉搏与 RGB 特征，实时显示心率并持续更新 GBDT 评估。结果仅供研究参考，不能用来判断能否驾驶。", "rPPG · LIVE STREAM") +
+  return heading("实时微醺检测", "打开前置摄像头实时流式提取 rPPG 脉搏与 RGB 特征，采集完成后显示检测结果。结果仅供研究参考，不能用来判断能否驾驶。", "rPPG · LIVE STREAM") +
     '<div class="panel">' +
       '<div class="call-stage">' +
         '<div class="call-hud">' +
           '<span id="call-status" class="call-pill">待接通</span>' +
-          '<span id="call-bpm" class="call-pill">-- BPM</span>' +
           '<span id="call-timer" class="call-pill">0% · 0/12s</span>' +
         '</div>' +
         '<div class="call-guide" aria-hidden="true"></div>' +
         '<video id="preview" autoplay playsinline muted hidden></video>' +
-        '<img id="face-mask" class="face-mask" alt="" aria-hidden="true" hidden>' +
-        '<canvas id="call-wave" class="call-wave" width="320" height="48" hidden></canvas>' +
         '<div id="call-placeholder" class="call-placeholder"><strong>前置摄像头实时待命</strong><br>点击下方「开始实时微醺检测」，正对镜头保持光线均匀，无需录完再等上传</div>' +
       '</div>' +
       '<div class="call-controls">' +
@@ -1548,26 +1545,6 @@ function showDialog(title, body) {
   if (!dialog.open) dialog.showModal();
 }
 
-function drawPulseWave(canvas, values) {
-  if (!canvas || !Array.isArray(values) || values.length < 2) return;
-  canvas.hidden = false;
-  const ctx = canvas.getContext("2d");
-  const w = canvas.width, h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
-  let min = Math.min(...values), max = Math.max(...values);
-  if (max - min < 1e-6) { min -= 1; max += 1; }
-  ctx.strokeStyle = "#ff9d5c";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  values.forEach((v, i) => {
-    const x = (i / (values.length - 1)) * (w - 12) + 6;
-    const y = h - 8 - ((v - min) / (max - min)) * (h - 16);
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  });
-  ctx.stroke();
-}
-
 function stopLiveObserve(keepResult = true) {
   if (!liveObserve) return;
   const current = liveObserve;
@@ -1584,11 +1561,8 @@ function stopLiveObserve(keepResult = true) {
       body: JSON.stringify({session_id: current.sessionId}),
     }).catch(() => {});
   }
-  const preview = $("#preview"), placeholder = $("#call-placeholder"), statusEl = $("#call-status"), wave = $("#call-wave"), btnEl = $("[data-record]");
+  const preview = $("#preview"), placeholder = $("#call-placeholder"), statusEl = $("#call-status"), btnEl = $("[data-record]");
   if (preview) { preview.srcObject = null; preview.hidden = true; }
-  if (wave) wave.hidden = true;
-  const faceMask = $("#face-mask");
-  if (faceMask) faceMask.hidden = true;
   if (placeholder) {
     placeholder.hidden = false;
     placeholder.innerHTML = keepResult && $("#call-result")?.innerHTML
@@ -1606,7 +1580,7 @@ async function record(button) {
     if (note) note.textContent = "已停止实时监测。";
     return;
   }
-  const note = $("#camera-note"), preview = $("#preview"), statusEl = $("#call-status"), bpmEl = $("#call-bpm"), timerEl = $("#call-timer"), placeholder = $("#call-placeholder"), callResult = $("#call-result"), waveCanvas = $("#call-wave");
+  const note = $("#camera-note"), preview = $("#preview"), statusEl = $("#call-status"), timerEl = $("#call-timer"), placeholder = $("#call-placeholder"), callResult = $("#call-result");
   if (!navigator.mediaDevices?.getUserMedia) {
     note.textContent = "此页面无法使用实时摄像头。请通过证书有效的 HTTPS 地址打开酒搭，再允许相机权限。";
     return;
@@ -1618,7 +1592,6 @@ async function record(button) {
   button.disabled = true;
   button.textContent = "正在开启摄像头…";
   if (callResult) callResult.innerHTML = "";
-  if (bpmEl) bpmEl.textContent = "-- BPM";
   if (timerEl) timerEl.textContent = "0% · 0/12s";
 
   let stream, sessionId;
@@ -1666,9 +1639,8 @@ async function record(button) {
     button.disabled = false;
     button.textContent = "停止实时检测";
     if (statusEl) statusEl.textContent = "实时检测中";
-    note.textContent = "已开启实时流式检测：信号稳定后显示心率，采集足够帧后输出 GBDT 结果并持续刷新…";
+    note.textContent = "已开启实时流式检测：请保持正脸，采集完成后显示结果…";
 
-    const faceMask = $("#face-mask");
     let lastVideoTime = -1;
     ctxState.captureTimer = setInterval(() => {
       if (ctxState.stopped || !preview.videoWidth) return;
@@ -1698,28 +1670,16 @@ async function record(button) {
         batch.forEach(({blob, timestamp}) => fd.append("frames", blob, `t${timestamp}.jpg`));
         const resp = await api("/api/research/stream/push", fd, "file");
         if (ctxState.stopped) return;
-        if (faceMask) {
-          faceMask.hidden = !resp.face_mask_png;
-          if (!faceMask.hidden) faceMask.src = "data:image/png;base64," + resp.face_mask_png;
-        }
-        const elapsed = Math.min(Math.round(targetFrames / fps), resp.tracked_seconds ?? resp.frames / fps);
-        const targetSec = Math.round(targetFrames / fps);
+        const targetSec = resp.target_seconds ?? Math.round(targetFrames / fps);
+        const elapsed = Math.min(targetSec, resp.tracked_seconds ?? resp.frames / fps);
         if (timerEl) timerEl.textContent = `${resp.progress}% · ${elapsed.toFixed(1)}/${targetSec}s`;
-        if (bpmEl) {
-          if (resp.live_bpm != null) {
-            const weak = resp.pulse_stable === false || (resp.pulse_peak_share != null && resp.pulse_peak_share < 0.45);
-            bpmEl.textContent = weak ? `心率 ${resp.live_bpm} BPM（信号偏弱）` : `心率 ${resp.live_bpm} BPM`;
-          } else if (elapsed >= 5 && resp.face_detected) {
-            bpmEl.textContent = "心率信号偏弱";
-          } else {
-            bpmEl.textContent = resp.face_detected ? "采集心率中" : "等待正脸";
-          }
-        }
-        if (statusEl) statusEl.textContent = resp.face_detected ? (resp.result ? "实时监测中" : "已锁定正脸") : "请正对镜头";
+        if (statusEl) statusEl.textContent = resp.face_detected ? "已锁定正脸" : "请正对镜头";
         if (note) note.textContent = resp.message || "";
-        if (resp.wave_tail?.length >= 4) drawPulseWave(waveCanvas, resp.wave_tail);
-        if (resp.result && callResult) {
-          callResult.innerHTML = formatObserveCard("实时流式微醺检测结果", resp.result);
+        if (resp.result) {
+          if (callResult) callResult.innerHTML = formatObserveCard("微醺检测结果", resp.result);
+          stopLiveObserve();
+          if (statusEl) statusEl.textContent = "检测完成";
+          if (placeholder) placeholder.textContent = "检测完成";
         }
       } catch (err) {
         if (!ctxState.stopped && note) note.textContent = err?.message || "实时帧上传波动，正在自动重连…";

@@ -14,7 +14,6 @@
 - 运行 `python3 -m unittest tests.test_jiuda -v` 验证后端。测试使用独立的临时数据目录。
 - 修改 Android 客户端后，在 `android/` 运行 `gradle assembleDebug lintDebug`。iOS 项目可在装有 Xcode 和 XcodeGen 的 Mac 上进入 `ios/` 并运行 `xcodegen generate`。
 - 部署、推荐网关和可选研究功能的配置见 `README.md`。
-- 实时掩膜通过 `JIUDA_PERSON_SEGMENTER` 加载 YOLO11n-seg 的 COCO ONNX 权重，默认读取 FacePhys 目录中的 `yolo11n-seg.onnx`。导出时使用固定输入尺寸和 `nms=False`。头发和脸部类别由 `JIUDA_FACE_SEGMENTER` 指定的 Selfie Multiclass 模型识别。
 
 ## 修改注意事项
 
