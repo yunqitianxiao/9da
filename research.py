@@ -291,6 +291,9 @@ _STREAM_SESSIONS = {}
 _MODEL_LOCK = Lock()
 _MASK_LOCK = Lock()
 _TRACK_SECONDS = 15
+_LIVE_PULSE_MIN_SECONDS = 10.0
+_LIVE_PULSE_CONFIRM_SECONDS = 1.0
+_LIVE_PULSE_TOLERANCE_BPM = 5.0
 
 
 @lru_cache(maxsize=1)
@@ -364,6 +367,43 @@ class _StreamSession:
         self.last_result = None
         self.tracked_seconds = 0.0
         self.shift_count = 0
+        self.pulse_candidate = None
+        self.pulse_candidate_since = None
+        self.live_bpm = None
+
+    def update_live_bpm(self, bpm, stamp):
+        if bpm is None:
+            self.pulse_candidate = None
+            self.pulse_candidate_since = None
+            self.live_bpm = None
+        elif self.pulse_candidate is None or abs(bpm - self.pulse_candidate) > _LIVE_PULSE_TOLERANCE_BPM:
+            self.pulse_candidate = bpm
+            self.pulse_candidate_since = stamp
+            self.live_bpm = None
+        elif stamp - self.pulse_candidate_since >= _LIVE_PULSE_CONFIRM_SECONDS:
+            self.live_bpm = bpm if self.live_bpm is None else 0.75 * self.live_bpm + 0.25 * bpm
+            self.pulse_candidate = self.live_bpm
+        return self.live_bpm
+
+
+def _live_pulse_candidate(wave, times, bpm, share, np):
+    if bpm is None or not math.isfinite(bpm) or share < 0.45:
+        return None
+    duration = times[-1] - times[0]
+    if duration < _LIVE_PULSE_MIN_SECONDS or np.max(np.diff(times)) > 0.35:
+        return None
+
+    from scipy import signal
+
+    fps = (len(times) - 1) / duration
+    freq, power = signal.periodogram(signal.detrend(wave), fs=fps, window="hann", nfft=len(wave) * 8)
+    band = (freq >= 0.75) & (freq <= 3.0)
+    band_freq, band_power = freq[band], power[band]
+    # A separate peak within a factor of two in power makes the reading ambiguous.
+    competing = band_power[np.abs(band_freq - bpm / 60) >= 0.25]
+    if competing.size and competing.max() >= 0.5 * band_power.max():
+        return None
+    return bpm
 
 
 def _cleanup_streams():
@@ -390,6 +430,7 @@ def start_stream():
         "fps": int(pipe["FPS"]),
         "target_frames": int(pipe["FRAMES"]),
         "min_bpm_frames": 45,
+        "min_bpm_seconds": _LIVE_PULSE_MIN_SECONDS,
         "target_seconds": _TRACK_SECONDS,
     }
 
@@ -504,6 +545,7 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
                 logging.getLogger(__name__).exception("Face segmentation failed")
         bpm = None
         share = 0.0
+        candidate = None
         if len(sess.wave) >= 30:
             wave_arr = np.asarray(sess.wave, dtype=np.float64)
             if np.isfinite(wave_arr).all():
@@ -513,6 +555,10 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
                     grid = np.linspace(times[0], times[-1], len(times))
                     uniform_wave = np.interp(grid, times, wave_arr)
                     bpm, share = pipe["pulse_peak"](uniform_wave, (len(times) - 1) / duration)
+                    if face_detected:
+                        candidate = _live_pulse_candidate(uniform_wave, times, bpm, share, np)
+
+        live_bpm = sess.update_live_bpm(candidate, sess.capture_times[-1] if face_detected else None)
 
         if n_frames >= target_frames and sess.tracked_seconds >= _TRACK_SECONDS and (sess.last_result is None or sess.frames_since_infer >= 30):
             faces, redness_list = zip(*sess.samples)
@@ -529,26 +575,32 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
             feats = np.r_[pipe["rgb_features"](list(faces)), signal_vals]
             bundle = pipe["camera_bundle"]
             _, score = pipe["tree_predict"](bundle, feats)
-            bpm_valid = bpm is not None and math.isfinite(bpm)
-            pulse_ok = bpm_valid and share >= 0.45
-            pulse_quality = "实时信号稳定" if pulse_ok else "信号较弱（已用面部视觉与脉搏残余特征补全）"
             sess.last_result = _format_prediction(
                 score=score,
                 threshold=float(bundle["threshold"]),
-                bpm=_adjust_rppg_bpm(bpm) if bpm_valid else None,
-                peak_share=share,
+                bpm=None,
+                peak_share=None,
                 features=feats,
                 model_name=f"Camera {bundle['name']}",
                 mode="实时流式 rPPG + RGB + GBDT",
-                pulse_quality=pulse_quality,
+                pulse_quality=None,
             )
             sess.frames_since_infer = 0
             status_msg = "实时分析已出结果，持续监测中"
 
-        bpm_valid = bpm is not None and math.isfinite(bpm)
-        pulse_ok = face_detected and bpm_valid and share >= 0.45
-        if face_detected and not pulse_ok and sess.tracked_seconds >= 5:
-            status_msg = "脉搏信号偏弱，请保持正脸稳定并改善光线。"
+        pulse_ok = live_bpm is not None
+        pulse_share = round(float(share), 4) if math.isfinite(share) else None
+        live_bpm = round(live_bpm, 1) if pulse_ok else None
+        if face_detected and not pulse_ok and sess.tracked_seconds >= _LIVE_PULSE_MIN_SECONDS:
+            status_msg = "心率信号不稳定，请保持正脸稳定并改善光线。"
+        result = sess.last_result
+        if result is not None:
+            result = {
+                **result,
+                "bpm": live_bpm,
+                "pulse_peak_share": pulse_share,
+                "pulse_quality": "实时信号稳定" if pulse_ok else "心率信号不稳定",
+            }
         return {
             "session_id": session_id,
             "face_detected": face_detected,
@@ -559,10 +611,10 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
             "frames": n_frames,
             "target_frames": target_frames,
             "progress": min(100, int(sess.tracked_seconds / _TRACK_SECONDS * 100)),
-            "live_bpm": round(_adjust_rppg_bpm(bpm), 1) if bpm_valid else None,
+            "live_bpm": live_bpm,
             "pulse_stable": pulse_ok,
-            "pulse_peak_share": round(float(share), 4) if share is not None and math.isfinite(share) else None,
+            "pulse_peak_share": pulse_share,
             "wave_tail": [round(float(v), 4) for v in sess.wave[-60:] if math.isfinite(v)],
             "message": status_msg,
-            "result": sess.last_result,
+            "result": result,
         }

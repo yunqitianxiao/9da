@@ -1642,6 +1642,7 @@ async function record(button) {
     }
     const targetFrames = initResp.target_frames || 180;
     const fps = initResp.fps || 15;
+    const minBpmSeconds = initResp.min_bpm_seconds ?? 10;
 
     const offscreen = document.createElement("canvas");
     offscreen.width = 320;
@@ -1700,11 +1701,10 @@ async function record(button) {
         const targetSec = Math.round(targetFrames / fps);
         if (timerEl) timerEl.textContent = `${resp.progress}% · ${elapsed.toFixed(1)}/${targetSec}s`;
         if (bpmEl) {
-          if (resp.live_bpm != null) {
-            const weak = resp.pulse_stable === false || (resp.pulse_peak_share != null && resp.pulse_peak_share < 0.45);
-            bpmEl.textContent = weak ? `心率 ${resp.live_bpm} BPM（信号偏弱）` : `心率 ${resp.live_bpm} BPM`;
-          } else if (elapsed >= 5 && resp.face_detected) {
-            bpmEl.textContent = "心率信号偏弱";
+          if (resp.pulse_stable && resp.live_bpm != null) {
+            bpmEl.textContent = `心率 ${resp.live_bpm} BPM`;
+          } else if (elapsed >= minBpmSeconds && resp.face_detected) {
+            bpmEl.textContent = "心率信号不稳定";
           } else {
             bpmEl.textContent = resp.face_detected ? "采集心率中" : "等待正脸";
           }
@@ -1712,8 +1712,8 @@ async function record(button) {
         if (statusEl) statusEl.textContent = resp.face_detected ? (resp.result ? "实时监测中" : "已锁定正脸") : "请正对镜头";
         if (note) note.textContent = resp.message || "";
         if (resp.wave_tail?.length >= 4) drawPulseWave(waveCanvas, resp.wave_tail);
-        if (resp.result && callResult) {
-          callResult.innerHTML = formatObserveCard("实时流式微醺检测结果", resp.result);
+        if (callResult) {
+          callResult.innerHTML = resp.result ? formatObserveCard("实时流式微醺检测结果", resp.result) : "";
         }
       } catch (err) {
         if (!ctxState.stopped && note) note.textContent = err?.message || "实时帧上传波动，正在自动重连…";
