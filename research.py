@@ -296,24 +296,31 @@ def _consistent_pulse(wave, fps, pulse_peak, np):
 
     subwindow = round(8 * fps)
     if fps < 8 or len(wave) / fps < 10 or not 0 < subwindow < len(wave):
-        return None
+        return None, "有效采样帧不足，请保持镜头稳定后重测"
     estimates = []
-    for samples in (wave, wave[:subwindow], wave[-subwindow:]):
+    for index, samples in enumerate((wave, wave[:subwindow], wave[-subwindow:])):
         bpm, share = pulse_peak(samples, fps)
-        if bpm is None or not math.isfinite(bpm) or share < 0.45:
+        if bpm is None or not math.isfinite(bpm) or share < 0.35:
+            if index == 0:
+                return None, "整段脉搏峰偏弱，请在均匀光线下重测"
             estimates.append(None)
             continue
         freq, power = signal.periodogram(signal.detrend(samples), fs=fps, window="hann", nfft=len(samples) * 8)
         band = (freq >= 0.75) & (freq <= 3.0)
         alternative = power[band & (np.abs(freq - bpm / 60) >= 0.25)]
-        if alternative.size and alternative.max() >= 0.5 * power[band].max():
+        if alternative.size and alternative.max() >= 0.65 * power[band].max():
+            if index == 0:
+                return None, "检测到多个接近的频率，请放松面部并保持头部稳定"
             estimates.append(None)
             continue
-        estimates.append(bpm)
-    reliable = [bpm for bpm in estimates if bpm is not None]
-    if estimates[0] is None or len(reliable) < 2 or max(reliable) - min(reliable) > 5.0:
-        return None
-    return float(np.median(reliable))
+        estimates.append((bpm, share))
+    reliable = [estimate for estimate in estimates if estimate is not None]
+    bpm_values = [bpm for bpm, _ in reliable]
+    if len(reliable) < 2 or max(bpm_values) - min(bpm_values) > 5.0:
+        return None, "前后片段的心率未能相互确认，请保持头部稳定后重测"
+    if len(reliable) == 2 and max(share for _, share in reliable) < 0.45:
+        return None, "支持同一心率的有效片段不足，可改善光线后重测"
+    return float(np.median(bpm_values)), "心率信号稳定"
 
 
 _SHARED_WINDOW = None
@@ -508,11 +515,13 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
             bundle = pipe["camera_bundle"]
             _, score = pipe["tree_predict"](bundle, feats)
             final_bpm = None
+            pulse_quality = "未采集到可分析的脉搏信号，请重测"
             if uniform_wave is not None:
                 gaps = np.diff(times)
                 if gaps.max() <= 0.7 and np.maximum(gaps - 0.2, 0).sum() <= 0.7:
-                    final_bpm = _consistent_pulse(uniform_wave, sample_fps, pipe["pulse_peak"], np)
-            pulse_quality = "心率信号稳定" if final_bpm is not None else "未取得稳定心率，可在光线均匀处保持头部稳定后重测"
+                    final_bpm, pulse_quality = _consistent_pulse(uniform_wave, sample_fps, pipe["pulse_peak"], np)
+                else:
+                    pulse_quality = "摄像头采样出现中断，请保持页面在前台后重测"
             sess.last_result = _format_prediction(
                 score=score,
                 threshold=float(bundle["threshold"]),

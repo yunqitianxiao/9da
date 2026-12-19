@@ -1649,14 +1649,14 @@ async function record(button) {
       const captureHeight = Math.max(1, Math.round(offscreen.width * preview.videoHeight / preview.videoWidth));
       if (offscreen.height !== captureHeight) offscreen.height = captureHeight;
       if (ctxState.queue.length >= 90) ctxState.queue.shift();
-      const timestamp = Math.round(performance.now());
+      const timestamp = Math.round(lastVideoTime * 1000);
       octx.drawImage(preview, 0, 0, offscreen.width, offscreen.height);
       offscreen.toBlob(blob => {
         if (blob && !ctxState.stopped) {
           if (ctxState.queue.length >= 90) ctxState.queue.shift();
           ctxState.queue.push({blob, timestamp});
         }
-      }, "image/jpeg", 0.72);
+      }, "image/jpeg", 0.90);
     }, Math.round(1000 / fps));
 
     const flush = async () => {
