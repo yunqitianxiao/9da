@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+data/
+.venv/
+.DS_Store
+backups/
+android/.gradle/
+android/build/
