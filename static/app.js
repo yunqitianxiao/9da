@@ -254,17 +254,20 @@ function home() {
     <section class="section assistants">
       ${head("酒搭助手")}
       <div class="feature-grid">
-        <button type="button" class="feature choose-wine" data-go="recommend">
-          <img src="/static/guide-wine.webp" alt="">
-          <strong>AI 酒饮推荐</strong>
-          <span>按口味和预算选酒</span>
-          <b>去选酒${icon("arrow")}</b>
-        </button>
         <button type="button" class="feature scan" data-go="observe">
           <img src="/static/guide-scan.webp" alt="">
-          <strong>微醺检测</strong>
-          <span>${state.pulse ? "15 秒 · 仅供研究" : "视频分析暂未启用"}</span>
-          <b>${state.pulse ? "去检测" : "看说明"}${icon("arrow")}</b>
+          <strong>rPPG 醉酒检测</strong>
+          <span>${state.pulse ? "摄像头实时检测" : "视频分析暂未启用"}</span>
+        </button>
+        <button type="button" class="feature choose-wine" data-go="recommend/single">
+          <img src="/static/guide-wine.webp" alt="">
+          <strong>单智能体推荐</strong>
+          <span>按口味和预算排序</span>
+        </button>
+        <button type="button" class="feature choose-wine" data-go="recommend/multi">
+          <img src="/static/guide-wine.webp" alt="">
+          <strong>多智能体博弈</strong>
+          <span>四位顾问讨论投票</span>
         </button>
       </div>
     </section>
@@ -825,11 +828,13 @@ async function loadDrinkComments() {
   }
 }
 
-function recommend() {
+function recommend(agentMode) {
+  const multi = "多智能体 · 分歧与投票";
+  const single = "单智能体 · 偏好排序";
   return heading("AI 酒饮推荐", "告诉我们你的口味和预算。可以按偏好排序，或让风味、搭餐、预算和风土四位顾问一起选。", "TASTE MATCH") +
     '<div class="panel">' + form("recommend",
       '<input type="hidden" name="city" value="' + esc(currentCity) + '">' +
-      select("推荐方式", "mode", ["多智能体 · 分歧与投票", "单智能体 · 偏好排序"]) +
+      select("推荐方式", "mode", [multi, single], agentMode === "single" ? single : multi) +
       select("偏好的主风味", "flavor", ["果香", "醇厚", "清爽"]) +
       select("工艺类型偏好", "kind", ["都可以", "发酵", "蒸馏", "无酒精"]) +
       input("单杯/单份预算（元）", "budget", 'type="number" min="1" max="3000"', 80) +

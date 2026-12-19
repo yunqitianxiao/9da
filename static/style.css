@@ -168,6 +168,10 @@ button:active:not(:disabled), a:active { opacity: .82; }
 .section-head h2 { display: flex; align-items: center; gap: 10px; letter-spacing: .02em; }
 .section-head h2::after { background: #cc9556; width: 10px; height: 14px; }
 .feature-grid, .grid-2, .split, .grid, .picks { display: grid; gap: 20px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.assistants .feature-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 680px) {
+  .assistants .feature-grid { grid-template-columns: 1fr; }
+}
 .feature {
   position: relative; isolation: isolate; overflow: hidden; border-radius: var(--radius);
   min-height: 180px; padding: 26px 30px; display: flex; flex-direction: column; align-items: start;
