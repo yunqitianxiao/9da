@@ -6,9 +6,16 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.GradientDrawable;
+import android.location.Address;
+import android.location.Geocoder;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.View;
@@ -28,15 +35,30 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Locale;
+
 @SuppressWarnings("deprecation")
 public final class MainActivity extends Activity {
-    private static final Uri SERVER = Uri.parse("https://43.136.34.119/");
+    private static final Uri SERVER = Uri.parse("https://101.37.210.254/");
     private static final int CREAM = 0xfffbf8f3;
     private static final int INK = 0xff301f23;
     private static final int WINE = 0xff9c1e3b;
     private static final int PICK_FILE = 10;
     private static final int ALLOW_CAMERA = 11;
     private static final int ALLOW_CAMERA_FOR_FILE = 12;
+    private static final int ALLOW_LOCATION = 13;
+    private static final String LOCATION_PATH = "/__jiuda_android_location";
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private LocationListener locationListener;
+    private boolean locationBusy;
+    private int locationAttempt;
+    private boolean automaticLocationChecked;
+    private final Runnable locationTimeout = () -> finishLocation(null, "暂时无法定位，请检查系统定位或手动选择城市。");
 
     private WebView web;
     private LinearLayout failure;
@@ -95,7 +117,7 @@ public final class MainActivity extends Activity {
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString() + " JiudaApp/1.9");
+        settings.setUserAgentString(settings.getUserAgentString() + " JiudaApp/2.2");
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -103,11 +125,33 @@ public final class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri target = request.getUrl();
+                if (request.isForMainFrame() && sameOrigin(target) && LOCATION_PATH.equals(target.getPath())) {
+                    startLocation(true);
+                    return true;
+                }
                 if (sameOrigin(target) && !"/admin".equals(target.getPath())) return false;
                 if (request.isForMainFrame() && (request.hasGesture() || sameOrigin(target))) {
                     openExternal(target);
                 }
                 return true;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (!sameOrigin(Uri.parse(url))) return;
+                if (!automaticLocationChecked) {
+                    automaticLocationChecked = true;
+                    if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                        startLocation(false);
+                    }
+                }
+                // Older deployed pages can still open the native permission flow.
+                view.evaluateJavascript("if (!window.jiudaLocationResult && !window.jiudaLegacyLocation) {"
+                        + "window.jiudaLegacyLocation = true;"
+                        + "document.addEventListener('click', function(e) {"
+                        + "if (!e.target.closest('[data-geo-city]')) return;"
+                        + "e.preventDefault(); e.stopImmediatePropagation();"
+                        + "location.href='" + LOCATION_PATH + "'; }, true); }", null);
             }
 
             @Override
@@ -152,6 +196,80 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void startLocation(boolean interactive) {
+        if (locationBusy) return;
+        locationBusy = true;
+        if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION}, ALLOW_LOCATION);
+            return;
+        }
+        readCityLocation(interactive);
+    }
+
+    private void readCityLocation(boolean interactive) {
+        LocationManager manager = getSystemService(LocationManager.class);
+        String provider = LocationManager.NETWORK_PROVIDER;
+        if (manager == null || !manager.isProviderEnabled(provider) || !Geocoder.isPresent()) {
+            finishLocation(null, interactive ? "请打开系统定位，或手动选择城市。" : null);
+            return;
+        }
+        int attempt = ++locationAttempt;
+        handler.postDelayed(locationTimeout, 15000);
+        locationListener = point -> {
+            if (!point.hasAccuracy() || point.getAccuracy() > 10000) return;
+            stopLocationUpdates();
+            new Thread(() -> {
+                String city = null;
+                try {
+                    List<Address> addresses = new Geocoder(this, Locale.SIMPLIFIED_CHINESE)
+                            .getFromLocation(point.getLatitude(), point.getLongitude(), 1);
+                    if (addresses != null && !addresses.isEmpty()) {
+                        Address address = addresses.get(0);
+                        city = address.getLocality();
+                        if (city == null && "CN".equals(address.getCountryCode())) {
+                            String area = address.getAdminArea();
+                            if (area != null && area.matches("北京(市)?|上海(市)?|重庆(市)?|天津(市)?")) city = area;
+                        }
+                    }
+                } catch (IOException | IllegalArgumentException ignored) {
+                    // A device without a responding geocoder can still switch city manually.
+                }
+                String resolved = city;
+                runOnUiThread(() -> {
+                    if (!locationBusy || attempt != locationAttempt || isDestroyed()) return;
+                    finishLocation(resolved, resolved == null && interactive ? "无法识别所在城市，请手动选择。" : null);
+                });
+            }, "jiuda-city-lookup").start();
+        };
+        try {
+            manager.requestLocationUpdates(provider, 1000, 0, locationListener, getMainLooper());
+        } catch (SecurityException | IllegalArgumentException e) {
+            finishLocation(null, interactive ? "无法读取定位，请手动选择城市。" : null);
+        }
+    }
+
+    private void stopLocationUpdates() {
+        if (locationListener == null) return;
+        LocationManager manager = getSystemService(LocationManager.class);
+        if (manager != null) manager.removeUpdates(locationListener);
+        locationListener = null;
+    }
+
+    private void finishLocation(String city, String error) {
+        handler.removeCallbacks(locationTimeout);
+        stopLocationUpdates();
+        locationBusy = false;
+        if (web == null || web.getUrl() == null || !sameOrigin(Uri.parse(web.getUrl()))) return;
+        String clean = city == null ? "" : city.trim().replaceFirst("市$", "");
+        String message = error == null ? "" : error;
+        web.evaluateJavascript("if (window.jiudaLocationResult) window.jiudaLocationResult("
+                + JSONObject.quote(clean) + "," + JSONObject.quote(message) + ");"
+                + "else if (" + JSONObject.quote(clean) + " && typeof setCity==='function') setCity("
+                + JSONObject.quote(clean) + ");"
+                + "else if (" + JSONObject.quote(message) + " && typeof toast==='function') toast("
+                + JSONObject.quote(message) + ");", null);
+    }
+
     private void askCamera(PermissionRequest request) {
         if (!sameOrigin(request.getOrigin()) || !"https".equals(SERVER.getScheme()) ||
                 !java.util.Arrays.asList(request.getResources()).contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
@@ -193,6 +311,11 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(code, permissions, grants);
+        if (code == ALLOW_LOCATION) {
+            if (grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED) readCityLocation(true);
+            else finishLocation(null, "定位权限未开启，你可以手动选择城市。");
+            return;
+        }
         if (code == ALLOW_CAMERA_FOR_FILE) {
             if (pendingFile != null) {
                 launchVideoChooser(grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED);
@@ -283,6 +406,9 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        handler.removeCallbacks(locationTimeout);
+        stopLocationUpdates();
+        locationBusy = false;
         if (pendingFile != null) pendingFile.onReceiveValue(null);
         if (pendingCamera != null) pendingCamera.deny();
         web.destroy();

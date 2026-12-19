@@ -1,11 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
-    <domain-config cleartextTrafficPermitted="false">
-        <domain>43.136.34.119</domain>
-        <trust-anchors>
-            <certificates src="system" />
-            <certificates src="@raw/jiuda_cloud_cert" />
-        </trust-anchors>
-    </domain-config>
+    <base-config cleartextTrafficPermitted="false" />
 </network-security-config>

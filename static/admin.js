@@ -1,7 +1,7 @@
 "use strict";
 const body=document.querySelector("#admin-body"), links=document.querySelector("#admin-links"), signout=document.querySelector("#signout");
 const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const categories={"":"运营总览",event:"组局活动",merchant:"商户入驻",post:"广场内容",support:"互助社区",guard:"护卫队",feedback:"组局反馈",review:"搭友评价",tasting:"品鉴评论",join:"报名记录",vip:"会员意向",recharge:"充值演示"};
+const categories={"":"运营总览",users:"用户管理",event:"组局活动",merchant:"商户入驻",post:"广场内容",support:"互助社区",guard:"护卫队",feedback:"组局反馈",review:"搭友评价",tasting:"品鉴评论",join:"报名记录",vip:"会员意向",recharge:"充值演示"};
 const statuses={active:"公开",pending:"待审核",approved:"已通过",rejected:"未通过",resolved:"已处理",hidden:"已隐藏",cancelled:"已取消",demo:"演示登记"};
 let data, chosen="";
 async function api(path, payload) {
@@ -22,11 +22,20 @@ function render() {
   const records=data.items.filter(record=>!chosen || chosen===record.kind);
   const details=record=>[record.body.location,record.body.when,record.body.venue,record.body.contact,record.body.name,record.body.detail,record.body.yuan&&"¥"+record.body.yuan].filter(Boolean).map(esc).join(" · ");
   const seeds=chosen==="event"?data.seeded.map(record=>'<tr><td>'+esc(record.title)+'</td><td>示例组局</td><td>示例</td><td>'+esc(record.location)+'</td><td>—</td></tr>').join(""):"";
-  body.innerHTML='<div class="admin-summary">'+["event","merchant","join","guard"].map(kind=>'<div class="panel"><small>'+categories[kind]+'</small><strong>'+(data.counts[kind]||0)+'</strong></div>').join("")+
-    '</div><section class="panel"><div class="section-head"><h2>'+categories[chosen]+'</h2><button class="secondary" data-refresh>刷新</button></div><div class="admin-table"><table>'+
-    '<thead><tr><th>标题</th><th>类型</th><th>状态</th><th>详情</th><th>操作</th></tr></thead><tbody>'+
+  const users=data.users||[];
+  const fmtTime=ts=>ts?new Date(ts*1000).toLocaleString("zh-CN",{hour12:false}):"—";
+  const userTable='<div class="admin-table"><table><thead><tr><th>账号</th><th>名片昵称</th><th>状态</th><th>数据</th><th>注册时间</th><th>操作</th></tr></thead><tbody>'+
+    users.map(u=>'<tr><td>'+esc(u.username)+'</td><td>'+esc(u.profile_title||"—")+'</td><td><span class="chip" data-state="'+(u.disabled?"rejected":"approved")+'">'+(u.disabled?"已停用":"正常")+'</span></td><td>'+u.item_count+' 条</td><td>'+esc(fmtTime(u.created))+'</td><td>'+
+      '<button class="tag" data-user-id="'+esc(u.id)+'" data-user-action="'+(u.disabled?"enable":"disable")+'">'+(u.disabled?"启用":"停用")+'</button> '+
+      '<button class="tag" data-user-id="'+esc(u.id)+'" data-user-action="reset_password">重置密码</button> '+
+      '<button class="tag" data-user-id="'+esc(u.id)+'" data-user-action="delete">删除</button></td></tr>').join("")+
+    '</tbody></table></div>'+(!users.length?'<p>暂无注册用户。</p>':'');
+  const itemTable='<div class="admin-table"><table><thead><tr><th>标题</th><th>类型</th><th>状态</th><th>详情</th><th>操作</th></tr></thead><tbody>'+
     records.map(record=>'<tr><td>'+esc(record.title)+'</td><td>'+esc(categories[record.kind]||record.kind)+'</td><td><span class="chip" data-state="'+esc(record.status)+'">'+esc(statuses[record.status]||record.status)+'</span></td><td>'+details(record)+'</td><td>'+step(record)+'</td></tr>').join("")+seeds+
-    '</tbody></table></div>'+(!records.length&&!seeds?'<p>暂无记录。</p>':'')+'<p id="admin-error" role="status"></p></section>';
+    '</tbody></table></div>'+(!records.length&&!seeds?'<p>暂无记录。</p>':'');
+  body.innerHTML='<div class="admin-summary">'+["users","event","merchant","join","guard"].map(kind=>'<div class="panel"><small>'+categories[kind]+'</small><strong>'+(data.counts[kind]||0)+'</strong></div>').join("")+
+    '</div><section class="panel"><div class="section-head"><h2>'+categories[chosen]+'</h2><button class="secondary" data-refresh>刷新</button></div>'+
+    (chosen==="users"?userTable:itemTable)+'<p id="admin-error" role="status"></p></section>';
 }
 function login(message) {
   document.body.classList.add("signed-out");
@@ -48,6 +57,13 @@ document.addEventListener("click",async event=>{
     if("tab" in d){chosen=d.tab;render();links.querySelector(".active")?.scrollIntoView({block:"nearest", inline:"nearest"});}
     if("refresh" in d)await refresh();
     if(d.id){button.disabled=true;await api("/api/admin/moderate",{id:d.id,kind:d.kind,status:d.status});await refresh();}
+    if(d.userId){
+      const act=d.userAction;
+      const payload={id:d.userId,action:act};
+      if(act==="reset_password"){const pw=prompt("请输入新密码（6–64 位）：");if(!pw)return;payload.password=pw;}
+      if(act==="delete"&&!confirm("确定删除该用户及其所有数据？"))return;
+      button.disabled=true;await api("/api/admin/user",payload);await refresh();
+    }
   }catch(error){const status=document.querySelector("#admin-error");if(status)status.textContent=error.message;else login(error.message);}
 });
 refresh().catch(()=>login(""));

@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 from urllib.parse import urlsplit
 
 from flask import Flask, Response, abort, jsonify, render_template, request, send_file, session
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from catalog import DRINKS, EVENTS, PEOPLE, VENUES
 from recommendation import recommend
@@ -65,7 +66,33 @@ with db() as con:
         title TEXT NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL, created REAL NOT NULL);
     CREATE INDEX IF NOT EXISTS items_feed ON items(kind, status, created);
     CREATE INDEX IF NOT EXISTS items_owner ON items(owner, kind);
+    CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL, created REAL NOT NULL,
+        disabled INTEGER NOT NULL DEFAULT 0);
+    CREATE UNIQUE INDEX IF NOT EXISTS users_username_nocase ON users(lower(username));
     """)
+    try:
+        con.execute("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0")
+    except sqlite3.OperationalError:
+        pass
+    con.executescript("""
+    CREATE TABLE IF NOT EXISTS venue_nominations (
+        id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, city TEXT NOT NULL,
+        area TEXT NOT NULL, venue TEXT NOT NULL, style TEXT NOT NULL, guide TEXT NOT NULL,
+        stage TEXT NOT NULL DEFAULT 'candidate', created REAL NOT NULL,
+        promoted_at REAL NOT NULL DEFAULT 0, demoted_at REAL NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS venue_votes (
+        venue_id TEXT NOT NULL, user_id TEXT NOT NULL, vote INTEGER NOT NULL, created REAL NOT NULL,
+        PRIMARY KEY (venue_id, user_id));
+    """)
+    for idx, v in enumerate(VENUES):
+        con.execute(
+            "INSERT OR IGNORE INTO venue_nominations "
+            "(id, owner, name, city, area, venue, style, guide, stage, created, promoted_at, demoted_at) "
+            "VALUES (?, 'system', ?, ?, ?, ?, ?, ?, 'recommended', 0, 0, 0)",
+            (f"seed_{idx}", v["name"], v["city"], v["area"], v["venue"], v["style"], ""),
+        )
 
 
 def pulse_available():
@@ -282,8 +309,43 @@ def qr_code():
         return jsonify(error="二维码依赖未安装。"), 503
 
 
+@app.before_request
+def require_auth_for_api():
+    if not request.path.startswith("/api/"):
+        return None
+    if request.path.startswith("/api/admin") or request.path in (
+        "/api/state", "/api/auth/login", "/api/auth/register", "/api/auth/logout", "/api/health"
+    ):
+        return None
+    if not session.get("user_id"):
+        return jsonify(error="请先登录。"), 401
+    with db() as con:
+        row = con.execute("SELECT COALESCE(disabled, 0) AS disabled FROM users WHERE id=?",
+                          (session["user_id"],)).fetchone()
+    if row is None or row["disabled"]:
+        session.pop("user_id", None)
+        session.pop("username", None)
+        return jsonify(error="账号已停用或不存在，请重新登录。"), 401
+
+
 @app.get("/api/state")
 def state():
+    user_id = session.get("user_id")
+    if user_id:
+        with db() as con:
+            u = con.execute("SELECT username, COALESCE(disabled, 0) AS disabled FROM users WHERE id=?",
+                            (user_id,)).fetchone()
+        if u is None or u["disabled"]:
+            session.pop("user_id", None)
+            session.pop("username", None)
+            session["uid"] = secrets.token_urlsafe(16)
+            user_id = None
+    if not user_id:
+        return jsonify(
+            user=None,
+            ios_package=(ROOT / "jiuda.ipa").is_file(),
+            share=PUBLIC_URL or request.host_url.rstrip("/"),
+        )
     owner = uid()
     with db() as con:
         events = entries(con, kind="event", status="active")
@@ -300,6 +362,7 @@ def state():
         notifications = entries(con, owner=owner, kind="notification", status="active")
         totals = dict(con.execute("SELECT json_extract(body, '$.target'), count(*) FROM items "
                                   "WHERE kind='join' AND status='active' GROUP BY 1"))
+        rec_venues, cand_venues = list_co_created_venues(con, owner)
     def profile_stats(profile):
         rows = [r["body"] for r in reviews if r["body"]["target"] == profile["id"]]
         count = len(rows)
@@ -311,7 +374,7 @@ def state():
     return jsonify(drinks=DRINKS, people=[dict(id=p["id"], name=p["title"], initial=p["title"][0],
                      **p["body"], **profile_stats(p))
                 for p in profiles if p["owner"] != owner] + PEOPLE,
-        self_stats=profile_stats(next((p for p in profiles if p["owner"] == owner), {"id": ""})), incoming=incoming, venues=VENUES, events=EVENTS + [
+        self_stats=profile_stats(next((p for p in profiles if p["owner"] == owner), {"id": ""})), incoming=incoming, venues=rec_venues, candidate_venues=cand_venues, events=EVENTS + [
         {"id": row["id"], "title": row["title"], **row["body"]} for row in events],
         posts=list(map(public, posts)), sober=list(map(public, sober)),
         merchants=[{"name": row["title"], "venue": row["body"]["venue"],
@@ -320,7 +383,177 @@ def state():
         friend_ids=friend_ids, friend_requests=friend_requests,
         outgoing_friend_requests=outgoing_requests,
         notifications=list(map(public, notifications)),
+        user={"id": session["user_id"], "username": session["username"]} if session.get("user_id") else None,
         pulse=pulse_available(), delivery=bool(WEBHOOK), ios_package=(ROOT / "jiuda.ipa").is_file(), share=PUBLIC_URL or request.host_url.rstrip("/"))
+
+
+def _auth_payload():
+    data = request.get_json(silent=True) or {}
+    username = (data.get("username") or "").strip()
+    password = data.get("password") or ""
+    if not 2 <= len(username) <= 24:
+        raise ValueError("账号长度需在 2 到 24 个字符之间。")
+    if not isinstance(password, str) or not 6 <= len(password) <= 64:
+        raise ValueError("密码长度需在 6 到 64 个字符之间。")
+    return username, password, data
+
+
+@app.post("/api/auth/register")
+def auth_register():
+    try:
+        username, password, data = _auth_payload()
+    except ValueError as err:
+        return jsonify(error=str(err)), 400
+    confirm = data.get("confirm")
+    if confirm is not None and confirm != password:
+        return jsonify(error="两次输入的密码不一致。"), 400
+    with db() as con:
+        exists = con.execute("SELECT id FROM users WHERE lower(username)=lower(?)", (username,)).fetchone()
+        if exists is not None:
+            return jsonify(error="该账号已注册，请直接登录。"), 400
+        user_id = "u_" + secrets.token_hex(10)
+        con.execute("INSERT INTO users (id, username, password_hash, created, disabled) VALUES (?, ?, ?, ?, 0)",
+                    (user_id, username, generate_password_hash(password), time.time()))
+    session.permanent = True
+    session["uid"] = user_id
+    session["user_id"] = user_id
+    session["username"] = username
+    return jsonify(ok=True, user={"id": user_id, "username": username}, message="注册并登录成功")
+
+
+@app.post("/api/auth/login")
+def auth_login():
+    try:
+        username, password, _ = _auth_payload()
+    except ValueError as err:
+        return jsonify(error=str(err)), 400
+    with db() as con:
+        row = con.execute("SELECT id, username, password_hash, COALESCE(disabled, 0) AS disabled FROM users WHERE lower(username)=lower(?)",
+                          (username,)).fetchone()
+    if row is None or not check_password_hash(row["password_hash"], password):
+        return jsonify(error="账号或密码错误。"), 401
+    if row["disabled"]:
+        return jsonify(error="该账号已被管理员停用。"), 403
+    session.permanent = True
+    session["uid"] = row["id"]
+    session["user_id"] = row["id"]
+    session["username"] = row["username"]
+    return jsonify(ok=True, user={"id": row["id"], "username": row["username"]}, message="登录成功")
+
+
+@app.post("/api/auth/logout")
+def auth_logout():
+    session.pop("user_id", None)
+    session.pop("username", None)
+    session["uid"] = secrets.token_urlsafe(16)
+    return jsonify(ok=True, message="已退出登录")
+
+
+PROMOTE_MIN_UP = int(os.environ.get("JIUDA_VENUE_PROMOTE_UP", "5"))
+PROMOTE_MIN_DIFF = int(os.environ.get("JIUDA_VENUE_PROMOTE_DIFF", "4"))
+DEMOTE_MIN_DOWN = int(os.environ.get("JIUDA_VENUE_DEMOTE_DOWN", "5"))
+
+
+def _venue_vote_window(row, now):
+    if row["stage"] == "candidate":
+        return max(row["created"], row["demoted_at"], now - 30 * 86400)
+    return max(row["promoted_at"], now - 7 * 86400)
+
+
+def _venue_counts(con, row, now):
+    since = _venue_vote_window(row, now)
+    counts = con.execute(
+        "SELECT COALESCE(SUM(CASE WHEN vote=1 THEN 1 ELSE 0 END), 0) AS up_c, "
+        "COALESCE(SUM(CASE WHEN vote=-1 THEN 1 ELSE 0 END), 0) AS down_c "
+        "FROM venue_votes WHERE venue_id=? AND created>=?",
+        (row["id"], since),
+    ).fetchone()
+    return int(counts["up_c"]), int(counts["down_c"])
+
+
+def list_co_created_venues(con, user_id):
+    now = time.time()
+    my_votes = dict(con.execute("SELECT venue_id, vote FROM venue_votes WHERE user_id=?", (user_id,)))
+    rec, cand = [], []
+    for row in con.execute("SELECT * FROM venue_nominations ORDER BY created DESC, id ASC"):
+        up_c, down_c = _venue_counts(con, row, now)
+        item_dict = {
+            "id": row["id"],
+            "name": row["name"],
+            "city": row["city"],
+            "area": row["area"],
+            "venue": row["venue"],
+            "style": row["style"],
+            "guide": row["guide"],
+            "stage": row["stage"],
+            "co_created": row["owner"] != "system",
+            "up_count": up_c,
+            "down_count": down_c,
+            "my_vote": my_votes.get(row["id"], 0),
+            "created": row["created"],
+        }
+        if row["stage"] == "recommended":
+            rec.append(item_dict)
+        else:
+            cand.append(item_dict)
+    return rec, cand
+
+
+@app.post("/api/venues/nominate")
+def nominate_venue():
+    owner = uid()
+    data = request.get_json(silent=True) or {}
+    try:
+        name = field(data, "name", 40)
+        city = field(data, "city", 16)
+        area = field(data, "area", 24)
+        venue = field(data, "venue", 80)
+        style = field(data, "style", 60)
+        guide = field(data, "guide", 200)
+    except ValueError as err:
+        return jsonify(error=str(err)), 400
+    venue_id = "vn_" + secrets.token_hex(8)
+    now = time.time()
+    with db() as con:
+        con.execute(
+            "INSERT INTO venue_nominations "
+            "(id, owner, name, city, area, venue, style, guide, stage, created, promoted_at, demoted_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'candidate', ?, 0, 0)",
+            (venue_id, owner, name, city, area, venue, style, guide, now),
+        )
+    return jsonify(ok=True, id=venue_id, message="已推荐至「待选宝藏店铺」，等待大家投票评级！")
+
+
+@app.post("/api/venues/vote")
+def vote_venue():
+    user_id = uid()
+    data = request.get_json(silent=True) or {}
+    venue_id = data.get("venue_id")
+    vote = data.get("vote")
+    if not isinstance(venue_id, str) or vote not in (1, -1):
+        return jsonify(error="无效的投票参数。"), 400
+    now = time.time()
+    with db() as con:
+        row = con.execute("SELECT * FROM venue_nominations WHERE id=?", (venue_id,)).fetchone()
+        if row is None:
+            return jsonify(error="未找到该店铺。"), 404
+        con.execute(
+            "INSERT INTO venue_votes (venue_id, user_id, vote, created) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(venue_id, user_id) DO UPDATE SET vote=excluded.vote, created=excluded.created",
+            (venue_id, user_id, vote, now),
+        )
+        up_c, down_c = _venue_counts(con, row, now)
+        new_stage = row["stage"]
+        msg = "已投赞同票。" if vote == 1 else "已投反对票。"
+        if row["stage"] == "candidate" and up_c >= PROMOTE_MIN_UP and (up_c - down_c) >= PROMOTE_MIN_DIFF:
+            new_stage = "recommended"
+            con.execute("UPDATE venue_nominations SET stage='recommended', promoted_at=? WHERE id=?", (now, venue_id))
+            msg = f"「{row['name']}」赞同票达标，已正式加入推荐！"
+        elif row["stage"] == "recommended" and down_c >= DEMOTE_MIN_DOWN and down_c > up_c:
+            new_stage = "candidate"
+            con.execute("UPDATE venue_nominations SET stage='candidate', demoted_at=? WHERE id=?", (now, venue_id))
+            msg = f"「{row['name']}」近期反对票过多，已降级为待选重新评级。"
+    return jsonify(ok=True, stage=new_stage, up_count=up_c, down_count=down_c, message=msg)
 
 
 def field(data, key, maximum=140):
@@ -584,8 +817,56 @@ def admin_state():
     with db() as con:
         counts = dict(con.execute("SELECT kind, count(*) FROM items GROUP BY kind"))
         rows = [public(row) for kind in allowed for row in entries(con, kind=kind)]
+        user_rows = [
+            {
+                "id": r["id"],
+                "username": r["username"],
+                "disabled": bool(r["disabled"]),
+                "created": r["created"],
+                "item_count": r["item_count"],
+                "profile_title": r["profile_title"],
+            }
+            for r in con.execute("""
+                SELECT u.id, u.username, COALESCE(u.disabled, 0) AS disabled, u.created,
+                       (SELECT count(*) FROM items i WHERE i.owner = u.id) AS item_count,
+                       (SELECT title FROM items i WHERE i.owner = u.id AND i.kind = 'profile' AND i.status = 'active'
+                        ORDER BY i.created DESC LIMIT 1) AS profile_title
+                FROM users u ORDER BY u.created DESC LIMIT 250
+            """)
+        ]
+    counts["users"] = len(user_rows)
     rows.sort(key=lambda row: row["created"], reverse=True)
-    return jsonify(counts=counts, items=rows, seeded=EVENTS)
+    return jsonify(counts=counts, items=rows, users=user_rows, seeded=EVENTS)
+
+
+@app.post("/api/admin/user")
+@require_admin
+def admin_user_action():
+    data = request.get_json(silent=True) or {}
+    user_id = data.get("id")
+    action = data.get("action")
+    if not isinstance(user_id, str) or action not in {"disable", "enable", "reset_password", "delete"}:
+        abort(400)
+    with db() as con:
+        if action in {"disable", "enable"}:
+            updated = con.execute("UPDATE users SET disabled=? WHERE id=?", (1 if action == "disable" else 0, user_id))
+            if not updated.rowcount:
+                abort(404)
+            return jsonify(message="已停用该账号。" if action == "disable" else "已启用该账号。")
+        if action == "reset_password":
+            password = data.get("password") or ""
+            if not isinstance(password, str) or not 6 <= len(password) <= 64:
+                return jsonify(error="新密码长度需在 6 到 64 个字符之间。"), 400
+            updated = con.execute("UPDATE users SET password_hash=? WHERE id=?",
+                                  (generate_password_hash(password), user_id))
+            if not updated.rowcount:
+                abort(404)
+            return jsonify(message="密码已重置。")
+        con.execute("DELETE FROM items WHERE owner=?", (user_id,))
+        deleted = con.execute("DELETE FROM users WHERE id=?", (user_id,))
+        if not deleted.rowcount:
+            abort(404)
+        return jsonify(message="已删除用户及其关联数据。")
 
 
 @app.post("/api/admin/moderate")

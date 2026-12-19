@@ -3,6 +3,3 @@ data/
 .venv/
 android/.gradle/
 android/build/
-*.apk
-*.ipa
-deploy-jiuda-v*.py

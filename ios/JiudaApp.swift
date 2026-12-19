@@ -3,7 +3,7 @@ import WebKit
 
 @main
 struct JiudaApp: App {
-    private let server = URL(string: "https://43.136.34.119/")!
+    private let server = URL(string: "https://101.37.210.254/")!
     @State private var connection = UUID()
     @State private var error: String?
 
@@ -36,7 +36,7 @@ struct JiudaWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
-        configuration.applicationNameForUserAgent = "JiudaApp/1.9"
+        configuration.applicationNameForUserAgent = "JiudaApp/2.2"
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator

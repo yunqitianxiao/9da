@@ -112,6 +112,10 @@ async function api(path, body, type = "json") {
     method: "POST", ...(type === "json" ? {headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {body})
   });
   const result = await response.json().catch(() => ({}));
+  if (response.status === 401 && !path.startsWith("/api/auth/")) {
+    if (state) state.user = null;
+    render();
+  }
   if (!response.ok) throw new Error(result.error || "操作未完成，请重试。");
   return result;
 }
@@ -751,18 +755,41 @@ function mapPage() {
   const locationLabel = lbsPosition ? "当前位置附近" : currentCity;
   const cards = displayVenues.map(v => venueCard(v, v.city || currentCity)).join("") ||
     '<p class="map-empty">当前区域暂时没有收录推荐。可以切换城市，或使用当前位置重新搜索。</p>';
+  const candidates = (state.candidate_venues || []).filter(v => belongsToCity(v.city || v.area, currentCity) || !lbsPosition);
+  const candidateCards = candidates.map(v => venueCard(v, v.city || currentCity)).join("") ||
+    '<p class="map-empty">暂无待选宝藏店铺，快来推荐你心仪的小馆吧。</p>';
+  const nominateFields = input("店铺名称", "name", 'maxlength="40" placeholder="例如：胡同口小酒馆"') +
+    input("所在城市", "city", 'maxlength="16"', currentCity) +
+    input("片区 / 商圈", "area", 'maxlength="24" placeholder="例如：玉林 / 静安"') +
+    input("详细地址", "venue", 'maxlength="80" placeholder="例如：玉林西路 88 号"') +
+    input("风格特色", "style", 'maxlength="60" placeholder="例如：精酿 · 慢聊清吧"') +
+    textarea("推荐理由", "guide", 200);
   return heading("酒水地图 · " + locationLabel, "按当前位置或城市浏览酒馆、酒庄与酒旅路线；点击卡片可打开地图导航。", "LBS WINE MAP",
       '<div class="button-row"><button type="button" class="btn" data-lbs>使用当前位置</button><button type="button" class="secondary" data-pick-city>切换城市</button></div>') +
     '<div class="map-shell"><div class="map-toolbar"><span class="map-status">' + (lbsPosition ? "已启用 LBS · 仅显示 120 km 内推荐" : "城市模式 · 仅显示当前城市") + '</span><span class="map-status">' + displayVenues.length + ' 条推荐</span></div><div class="map">' + displayVenues.slice(0, 5).map((v, i) =>
       '<button type="button" class="map-pin" data-venue-name="' + esc(v.name) + '" data-venue-city="' + esc(v.city || currentCity) + '" data-venue-addr="' + esc(v.venue) + '" data-venue-style="' + esc(v.style) + '" style="left:' + coords[i][0] + '%;top:' + coords[i][1] + '%">' + icon("pin") + '<span>' + esc(v.area) + '</span></button>'
-    ).join("") + '<div class="map-center" aria-hidden="true"></div></div></div><p class="muted map-note">推荐包含本地小馆、酒庄路线和城市酒旅攻略；实际营业时间请以商家页面为准。</p><div class="grid map-results">' +
-    cards + '</div>';
+    ).join("") + '<div class="map-center" aria-hidden="true"></div></div></div><p class="muted map-note">推荐包含本地小馆、酒庄路线和城市酒旅攻略；推荐店铺 7 天内反对 ≥ 5 且多于赞同将降级为待选。</p><div class="grid map-results">' +
+    cards + '</div>' +
+    '<section class="section">' + head("用户共创 · 待选宝藏店铺", `<small>${candidates.length} 家待选</small>`) +
+      '<p class="muted map-note">待选店铺 30 天内赞同 ≥ 5 且净赞同 ≥ 4 将永久加入推荐；欢迎投票评级。</p>' +
+      '<div class="grid map-results">' + candidateCards + '</div>' +
+      '<details class="panel map-nominate"><summary>推荐我心中的宝藏店铺（进入待选）' + icon("down") + '</summary>' +
+        form("nominate-venue", nominateFields, "提交推荐到待选") +
+      '</details>' +
+    '</section>';
 }
 
 function venueCard(venue, cityName = currentCity) {
   const query = (venue.city || cityName) + " " + (venue.venue || venue.name);
   const distance = venue.distance == null ? "" : '<span class="map-distance">' + (venue.distance < 1 ? Math.round(venue.distance * 1000) + " m" : venue.distance.toFixed(1) + " km") + '</span>';
-  return '<article class="card map-card"><div class="map-card-meta"><span class="chip">' + esc(venue.city || cityName) + '</span>' + distance + '</div><h3>' + esc(venue.name) + '</h3><p>' + esc(venue.venue) + '</p><p>' + esc(venue.style || venue.detail || "合作微醺空间") + '</p>' + (venue.guide ? '<p class="map-guide">' + esc(venue.guide) + '</p>' : '') + '<div class="button-row"><a class="secondary" href="https://uri.amap.com/search?keyword=' + encodeURIComponent(query) + '" target="_blank" rel="noopener noreferrer">打开地图导航 ↗</a></div></article>';
+  const stageChip = venue.stage === "candidate"
+    ? '<span class="chip" data-state="candidate">待选</span>'
+    : (venue.co_created ? '<span class="chip" data-state="recommended">共创推荐</span>' : '');
+  const voteBar = venue.id
+    ? `<button type="button" class="secondary vote-btn ${venue.my_vote === 1 ? "active" : ""}" data-venue-vote="${esc(venue.id)}" data-vote="1">赞同 ${venue.up_count ?? 0}</button>` +
+      `<button type="button" class="secondary vote-btn ${venue.my_vote === -1 ? "active" : ""}" data-venue-vote="${esc(venue.id)}" data-vote="-1">反对 ${venue.down_count ?? 0}</button>`
+    : "";
+  return '<article class="card map-card"><div class="map-card-meta"><span class="chip">' + esc(venue.city || cityName) + '</span>' + stageChip + distance + '</div><h3>' + esc(venue.name) + '</h3><p>' + esc(venue.venue) + '</p><p>' + esc(venue.style || venue.detail || "合作微醺空间") + '</p>' + (venue.guide ? '<p class="map-guide">' + esc(venue.guide) + '</p>' : '') + '<div class="button-row"><a class="secondary" href="https://uri.amap.com/search?keyword=' + encodeURIComponent(query) + '" target="_blank" rel="noopener noreferrer">打开地图导航 ↗</a>' + voteBar + '</div></article>';
 }
 
 function squarePage() {
@@ -824,9 +851,34 @@ function guardPage() {
     '</div>';
 }
 
+let authMode = "login";
+
+function authCard() {
+  const isReg = authMode === "register";
+  const fields = input("账号（用户名 / 手机号）", "username", 'maxlength="24" autocomplete="username" placeholder="2–24 个字符"') +
+    input("密码", "password", `type="password" maxlength="64" autocomplete="${isReg ? "new-password" : "current-password"}" placeholder="至少 6 位"`) +
+    (isReg ? input("确认密码", "confirm", 'type="password" maxlength="64" autocomplete="new-password" placeholder="再次输入密码"') : "");
+  return `<section class="panel auth-card">
+    <div class="auth-tabs" role="tablist" aria-label="登录或注册">
+      <button type="button" role="tab" data-auth-tab="login" aria-selected="${!isReg}">登录</button>
+      <button type="button" role="tab" data-auth-tab="register" aria-selected="${isReg}">注册</button>
+    </div>
+    <p class="status-text">${isReg ? "注册后将自动登录，开启全新的个人主页与记录。" : "登录你的酒搭账号，进入应用并同步个人名片、好友与饮酒记录。"}</p>
+    ${form(isReg ? "auth-register" : "auth-login", fields, isReg ? "注册并登录" : "登录")}
+  </section>`;
+}
+
+function authScreen() {
+  return `<div class="auth-gate">
+    ${heading("欢迎来到酒搭", "请先登录或注册账号后再进入应用；新用户将拥有全新的个人空间与记录。", "DEEPDRINK · ACCOUNT")}
+    ${authCard()}
+  </div>`;
+}
+
 function privatePage() {
   const profile = mine("profile")[0];
   const stats = state.self_stats;
+  const user = state.user;
   const fields = input("我的昵称", "title", 'maxlength="22" placeholder="希望大家怎么称呼你？"', profile?.title || "") +
     input("常驻城市与商圈", "area", 'maxlength="22" placeholder="例如：' + esc(currentCity) + ' · 核心商圈"', profile?.body.area || (currentCity + " · ")) +
     select("组局偏好", "vibe", ["聊天", "音乐", "品鉴"], profile?.body.vibe) +
@@ -836,12 +888,13 @@ function privatePage() {
   const friendNotice = state.friend_requests?.length ? `有 ${state.friend_requests.length} 条好友申请待处理。` : "没有待处理的好友申请。";
   return `<div class="account">
     <div class="stack">
+      ${user ? "" : authCard()}
       <section class="profile-card panel">
         <header class="profile-banner">
           <div class="person">
-            <span class="avatar">${profile ? esc([...profile.title][0]) : icon("person")}</span>
-            <div><h1>${esc(profile?.title || "我的酒搭")}</h1>
-              <p>${profile ? esc(profile.body.area + " · " + profile.body.vibe + " · " + profile.body.flavor) : "公开名片，让同城搭友认识你。"}</p>
+            <span class="avatar">${profile ? esc([...profile.title][0]) : (user ? esc([...user.username][0]) : icon("person"))}</span>
+            <div><h1>${esc(profile?.title || user?.username || "我的酒搭")}</h1>
+              <p>${user ? `<span class="auth-badge">已登录：${esc(user.username)}</span> ` : ""}${profile ? esc(profile.body.area + " · " + profile.body.vibe + " · " + profile.body.flavor) : "公开名片，让同城搭友认识你。"}</p>
             </div>
           </div>
           <div class="rating">
@@ -855,6 +908,7 @@ function privatePage() {
           ${form("profile", fields, profile ? "更新公开名片" : "保存并公开搭友名片")}
         </details>
         ${profile ? `<p class="profile-feedback">评价反馈 · ${esc(stats.improve)}</p>` : ""}
+        ${user ? `<div class="profile-logout"><button type="button" class="secondary logout-btn" data-logout>退出登录</button></div>` : ""}
       </section>
       <article class="panel inbox"><h3>${icon("chat")}搭友邀约</h3><p>${esc(inbox)}</p><p>${esc(friendNotice)}</p><div class="button-row">${btn("查看通知", "notifications")}${btn("处理好友申请", "following")}</div></article>
     </div>
@@ -943,7 +997,7 @@ function observe() {
   setTimeout(ensureResearchMeta, 0);
   const canLive = Boolean(navigator.mediaDevices?.getUserMedia);
   const httpWarn = !canLive && location.protocol === "http:" && !["localhost", "127.0.0.1"].includes(location.hostname);
-  return heading("实时微醺检测", "打开前置摄像头实时流式提取清华微面 FacePhys rPPG 脉搏与 RGB 特征，信号稳定后显示实时心率，随后持续更新 GBDT 评估。结果仅供研究参考，不能用来判断能否驾驶。", "rPPG · LIVE STREAM") +
+  return heading("实时微醺检测", "打开前置摄像头实时流式提取 rPPG 脉搏与 RGB 特征，实时显示心率并持续更新 GBDT 评估。结果仅供研究参考，不能用来判断能否驾驶。", "rPPG · LIVE STREAM") +
     '<div class="panel">' +
       '<div class="call-stage">' +
         '<div class="call-hud">' +
@@ -953,7 +1007,7 @@ function observe() {
         '</div>' +
         '<div class="call-guide" aria-hidden="true"></div>' +
         '<video id="preview" autoplay playsinline muted hidden></video>' +
-        '<div id="face-mask" class="face-mask" aria-hidden="true" hidden></div>' +
+        '<img id="face-mask" class="face-mask" alt="" aria-hidden="true" hidden>' +
         '<canvas id="call-wave" class="call-wave" width="320" height="48" hidden></canvas>' +
         '<div id="call-placeholder" class="call-placeholder"><strong>前置摄像头实时待命</strong><br>点击下方「开始实时微醺检测」，正对镜头保持光线均匀，无需录完再等上传</div>' +
       '</div>' +
@@ -962,7 +1016,7 @@ function observe() {
         '<div class="button-row">' +
           '<button type="button" class="btn" data-record>开始实时微醺检测</button>' +
           (httpWarn ? (isIOS
-            ? '<a class="secondary" href="/download/jiuda-ios.mobileconfig">安装 iOS 桌面应用</a>'
+            ? '<a class="secondary" href="https://101.37.210.254/#observe">在 HTTPS 网页使用实时检测</a>'
             : '<a class="secondary" href="/download/jiuda.apk" download="jiuda.apk">下载 Android App（支持实时摄像头）</a>') : '') +
         '</div>' +
         '<div id="camera-note" class="status-text">' + (httpWarn ? '实时检测需要通过证书有效的 HTTPS 页面访问，并允许使用摄像头。' : '') + '</div>' +
@@ -1158,6 +1212,8 @@ const views = {
   support: soberCommunity,
   guard: guardPage,
   mine: privatePage,
+  auth: () => heading("登录 / 注册", "在同一个界面登录已有账号或注册新账号。", "ACCOUNT · AUTH") + authCard(),
+  login: () => views.auth(),
   safety,
   observe,
   protection,
@@ -1198,6 +1254,16 @@ const views = {
 
 function render() {
   if (!state) return;
+  if (!state.user) {
+    stopLiveObserve();
+    if (media) { media.getTracks().forEach(track => track.stop()); media = null; }
+    document.body.classList.add("logged-out");
+    document.body.dataset.page = "auth";
+    route = "auth";
+    app.innerHTML = authScreen();
+    return;
+  }
+  document.body.classList.remove("logged-out");
   syncCityLabel();
   const previous = route;
   let [page, id] = (location.hash.slice(1) || "home").split("/");
@@ -1376,20 +1442,24 @@ async function record(button) {
     const faceMask = $("#face-mask");
     let lastVideoTime = -1;
     ctxState.captureTimer = setInterval(() => {
-      if (ctxState.stopped || !preview.videoWidth || ctxState.queue.length >= 24) return;
+      if (ctxState.stopped || !preview.videoWidth) return;
       if (preview.currentTime === lastVideoTime) return;
       lastVideoTime = preview.currentTime;
+      if (ctxState.queue.length >= 90) ctxState.queue.shift();
       const timestamp = Math.round(performance.now());
       octx.drawImage(preview, 0, 0, offscreen.width, offscreen.height);
       offscreen.toBlob(blob => {
-        if (blob && !ctxState.stopped && ctxState.queue.length < 30) ctxState.queue.push({blob, timestamp});
+        if (blob && !ctxState.stopped) {
+          if (ctxState.queue.length >= 90) ctxState.queue.shift();
+          ctxState.queue.push({blob, timestamp});
+        }
       }, "image/jpeg", 0.72);
     }, Math.round(1000 / fps));
 
     const flush = async () => {
       if (ctxState.stopped || ctxState.sending || ctxState.queue.length < 6) return;
       ctxState.sending = true;
-      const batch = ctxState.queue.splice(0, 15);
+      const batch = ctxState.queue.splice(0, 30);
       try {
         const fd = new FormData();
         fd.append("session_id", sessionId);
@@ -1398,22 +1468,22 @@ async function record(button) {
         const resp = await api("/api/research/stream/push", fd, "file");
         if (ctxState.stopped) return;
         if (faceMask) {
-          faceMask.hidden = !resp.face_detected || !resp.face_box;
-          if (!faceMask.hidden) {
-            const [x, y, w, h] = resp.face_box;
-            const scale = Math.max(preview.clientWidth / preview.videoWidth, preview.clientHeight / preview.videoHeight);
-            const width = preview.videoWidth * scale;
-            const height = preview.videoHeight * scale;
-            faceMask.style.left = `${(preview.clientWidth - width) / 2 + (1 - x - w) * width}px`;
-            faceMask.style.top = `${(preview.clientHeight - height) / 2 + y * height}px`;
-            faceMask.style.width = `${w * width}px`;
-            faceMask.style.height = `${h * height}px`;
+          faceMask.hidden = !resp.face_mask_png;
+          if (!faceMask.hidden) faceMask.src = "data:image/png;base64," + resp.face_mask_png;
+        }
+        const elapsed = Math.min(Math.round(targetFrames / fps), resp.tracked_seconds ?? resp.frames / fps);
+        const targetSec = Math.round(targetFrames / fps);
+        if (timerEl) timerEl.textContent = `${resp.progress}% · ${elapsed.toFixed(1)}/${targetSec}s`;
+        if (bpmEl) {
+          if (resp.live_bpm != null) {
+            const weak = resp.pulse_stable === false || (resp.pulse_peak_share != null && resp.pulse_peak_share < 0.45);
+            bpmEl.textContent = weak ? `心率 ${resp.live_bpm} BPM（信号偏弱）` : `心率 ${resp.live_bpm} BPM`;
+          } else if (elapsed >= 5 && resp.face_detected) {
+            bpmEl.textContent = "心率信号偏弱";
+          } else {
+            bpmEl.textContent = resp.face_detected ? "采集心率中" : "等待正脸";
           }
         }
-        const sec = (resp.frames / fps).toFixed(1);
-        const targetSec = Math.round(targetFrames / fps);
-        if (timerEl) timerEl.textContent = `${resp.progress}% · ${sec}/${targetSec}s`;
-        if (bpmEl) bpmEl.textContent = resp.live_bpm != null ? `${resp.live_bpm} BPM` : "校准脉搏中";
         if (statusEl) statusEl.textContent = resp.face_detected ? (resp.result ? "实时监测中" : "已锁定正脸") : "请正对镜头";
         if (note) note.textContent = resp.message || "";
         if (resp.wave_tail?.length >= 4) drawPulseWave(waveCanvas, resp.wave_tail);
@@ -1427,7 +1497,7 @@ async function record(button) {
       }
     };
 
-    ctxState.flushTimer = setInterval(flush, 750);
+    ctxState.flushTimer = setInterval(flush, 400);
   } catch (error) {
     stream?.getTracks().forEach(track => track.stop());
     if (media === stream) media = null;
@@ -1496,6 +1566,23 @@ document.addEventListener("click", async event => {
     };
     tick();
     meditation = setInterval(tick, 1000);
+  } else if (d.venueVote) {
+    button.disabled = true;
+    try {
+      const res = await api("/api/venues/vote", {venue_id: d.venueVote, vote: Number(d.vote)});
+      await reload(); render(); toast(res.message);
+    } catch (error) { toast(error.message); }
+    finally { button.disabled = false; }
+  } else if (d.authTab) {
+    authMode = d.authTab === "register" ? "register" : "login";
+    render();
+  } else if ("logout" in d) {
+    button.disabled = true;
+    try {
+      const result = await api("/api/auth/logout", {});
+      await reload(); render(); toast(result.message);
+    } catch (error) { toast(error.message); }
+    finally { button.disabled = false; }
   } else if (d.action === "noop") {
     toast("好友申请已发送，等待对方同意。");
   } else if (d.action) {
@@ -1536,13 +1623,23 @@ document.addEventListener("submit", async event => {
       result.textContent = "相似时长和同餐条件下，模型拟合的历史摄入约 " + est.grams + " 克（基于 " + est.samples + " 条记录）。";
     } else if (kind === "observe") {
       if (!data.video?.size) throw new Error("请先选择或拍摄视频。");
-      result.textContent = "正在提取清华微面 rPPG 与 RGB 特征并运行 GBDT…";
+      result.textContent = "正在提取 rPPG 与 RGB 特征并运行 GBDT…";
       const answer = await api("/api/research", fields, "file");
       result.innerHTML = formatObserveCard("视频检测结果", answer) + (answer.fusion ? formatObserveCard("匹配多模态融合模型", answer.fusion) : "");
     } else if (kind === "observe-source") {
       result.textContent = "正在运行多模态融合 GBDT 与原视频 rPPG 分析…";
       const answer = await api("/api/research/source", data);
       result.innerHTML = (answer.fusion ? formatObserveCard("Fusion GBDT 多模态结果", answer.fusion) : "") + (answer.camera ? formatObserveCard("Camera GBDT 原视频结果", answer.camera) : "");
+    } else if (kind === "nominate-venue") {
+      const res = await api("/api/venues/nominate", data);
+      await reload(); render(); toast(res.message);
+    } else if (kind === "auth-login" || kind === "auth-register") {
+      const endpoint = kind === "auth-register" ? "/api/auth/register" : "/api/auth/login";
+      const res = await api(endpoint, data);
+      await reload();
+      if (route === "auth" || route === "login") go("home");
+      else render();
+      toast(res.message);
     } else {
       const saved = await api("/api/action/" + kind, data);
       await reload();
@@ -1592,31 +1689,32 @@ if (!location.hash && invitation?.startsWith("event-") && /^event-[A-Za-z0-9]+$/
 }
 function showAppDownloads() {
   const android = '<a class="btn" href="/download/jiuda.apk" download="jiuda.apk">下载 Android APK</a>';
-  const ios = state?.ios_package
-    ? '<a class="btn" href="/download/jiuda.ipa" download="jiuda.ipa">下载 iOS IPA</a>'
-    : '<p>iOS IPA 等待签名。你可以继续在 Safari 使用，或添加到主屏幕。</p>';
   const androidDevice = /Android/i.test(navigator.userAgent);
-  showDialog(isIOS ? "下载酒搭 iOS 版" : androidDevice ? "下载酒搭 Android 版" : "下载酒搭", `
+  showDialog(androidDevice ? "下载酒搭 Android 版" : "下载酒搭客户端", `
     <div class="stack">
-      ${isIOS ? ios : androidDevice ? android : android + ios}
-      ${androidDevice ? "" : '<a class="secondary" href="/download/jiuda-ios.mobileconfig">下载 iOS 主屏幕描述文件</a>'}
+      ${android}
+      ${androidDevice ? "" : '<p class="status-text">iOS 设备请直接在 Safari 网页端使用，无需下载安装包。</p>'}
     </div>
   `);
 }
 
 function setupAppDownloads() {
   const link = $(".top-actions a.download");
-  if (link && !link.dataset.ready) {
-    link.dataset.ready = "true";
-    link.removeAttribute("download");
-    link.setAttribute("aria-label", "下载酒搭客户端");
-    link.onclick = event => {
-      event.preventDefault();
-      showAppDownloads();
-    };
+  if (link) {
+    if (isIOS) {
+      link.hidden = true;
+    } else if (!link.dataset.ready) {
+      link.dataset.ready = "true";
+      link.removeAttribute("download");
+      link.setAttribute("aria-label", "下载酒搭客户端");
+      link.onclick = event => {
+        event.preventDefault();
+        showAppDownloads();
+      };
+    }
   }
-  if (inApp || matchMedia("(display-mode: standalone)").matches ||
-      (!isIOS && !/Android/i.test(navigator.userAgent)) ||
+  if (inApp || isIOS || matchMedia("(display-mode: standalone)").matches ||
+      !/Android/i.test(navigator.userAgent) ||
       sessionStorage.getItem("jiuda_download_prompt")) return;
   sessionStorage.setItem("jiuda_download_prompt", "1");
   showAppDownloads();

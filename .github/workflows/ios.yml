@@ -1,0 +1,51 @@
+name: Build iOS Unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build unsigned Release app
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project Jiuda.xcodeproj \
+            -scheme Jiuda \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package jiuda.ipa
+        working-directory: ios
+        run: |
+          rm -rf Payload jiuda.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Jiuda.app Payload/
+          zip -qry jiuda.ipa Payload
+
+      - name: Upload jiuda.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jiuda-ios-unsigned-ipa
+          path: ios/jiuda.ipa
+          if-no-files-found: error
