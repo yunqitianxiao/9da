@@ -2134,11 +2134,7 @@ function setupAppDownloads() {
       };
     }
   }
-  if (inApp || isIOS || matchMedia("(display-mode: standalone)").matches ||
-      !/Android/i.test(navigator.userAgent) ||
-      sessionStorage.getItem("jiuda_download_prompt")) return;
-  sessionStorage.setItem("jiuda_download_prompt", "1");
-  showAppDownloads();
+  if (window.JiudaApkDownload?.shouldPrompt()) showAppDownloads();
 }
 
 async function start() {
