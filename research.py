@@ -374,6 +374,7 @@ class _StreamSession:
         self.miss_count = 0
         self.frames_since_infer = 0
         self.last_result = None
+        self.best_pulse = (None, 0.0)
         self.tracked_seconds = 0.0
         self.shift_count = 0
 
@@ -533,6 +534,8 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
                     uniform_wave = np.interp(grid, times, wave_arr)
                     sample_fps = (len(times) - 1) / duration
                     bpm, share = pipe["pulse_peak"](uniform_wave, sample_fps)
+                    if bpm is not None and math.isfinite(bpm) and share > sess.best_pulse[1]:
+                        sess.best_pulse = (bpm, share)
 
         if n_frames >= target_frames and sess.tracked_seconds >= _TRACK_SECONDS and (sess.last_result is None or sess.frames_since_infer >= 30):
             faces, redness_list = zip(*sess.samples)
@@ -559,14 +562,19 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
                     final_bpm, pulse_quality = _consistent_pulse(uniform_wave, sample_fps, pipe["pulse_peak"], np)
                 else:
                     pulse_quality = "摄像头采样出现中断，请保持页面在前台后重测"
-            if final_bpm is None and bpm is not None and math.isfinite(bpm):
-                final_bpm = bpm
-                pulse_quality = "低置信度估算：" + pulse_quality
             final_share = share
             if final_bpm is None:
-                final_bpm, final_share = _face_color_pulse(
-                    images[pulse_run], times, pipe["pulse_peak"], np,
-                )
+                final_bpm, final_share = sess.best_pulse
+                if final_bpm is not None:
+                    pulse_quality = "低置信度估算：使用本次扫描中最清晰的连续片段"
+            if final_bpm is None:
+                all_times = np.asarray(sess.capture_times, dtype=np.float64)
+                for run in runs:
+                    candidate, candidate_share = _face_color_pulse(
+                        images[run], all_times[run], pipe["pulse_peak"], np,
+                    )
+                    if candidate is not None and candidate_share > final_share:
+                        final_bpm, final_share = candidate, candidate_share
                 if final_bpm is not None:
                     pulse_quality = "低置信度估算：使用面部颜色变化计算"
             sess.last_result = _format_prediction(
