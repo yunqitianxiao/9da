@@ -1646,7 +1646,6 @@ async function record(button) {
 
     const offscreen = document.createElement("canvas");
     offscreen.width = 320;
-    offscreen.height = 240;
     const octx = offscreen.getContext("2d");
 
     const ctxState = {
@@ -1671,6 +1670,8 @@ async function record(button) {
       if (ctxState.stopped || !preview.videoWidth) return;
       if (preview.currentTime === lastVideoTime) return;
       lastVideoTime = preview.currentTime;
+      const captureHeight = Math.max(1, Math.round(offscreen.width * preview.videoHeight / preview.videoWidth));
+      if (offscreen.height !== captureHeight) offscreen.height = captureHeight;
       if (ctxState.queue.length >= 90) ctxState.queue.shift();
       const timestamp = Math.round(performance.now());
       octx.drawImage(preview, 0, 0, offscreen.width, offscreen.height);

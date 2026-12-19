@@ -308,6 +308,60 @@ def load_face_segmenter():
     return model, model.get_input_details()[0]["index"], model.get_output_details()[0]["index"]
 
 
+@lru_cache(maxsize=1)
+def load_person_segmenter():
+    path = Path(os.environ.get("JIUDA_PERSON_SEGMENTER", ROOT / "yolo11n-seg.onnx"))
+    if not path.is_file():
+        return None
+    import onnxruntime as ort
+
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 2
+    model = ort.InferenceSession(str(path), sess_options=options, providers=["CPUExecutionProvider"])
+    return model, model.get_inputs()[0]
+
+
+def person_mask_for_face(runtime, frame, face_box, cv2, np):
+    model, input_info = runtime
+    frame_h, frame_w = frame.shape[:2]
+    input_h, input_w = input_info.shape[-2:]
+    scale = min(input_w / frame_w, input_h / frame_h)
+    width, height = round(frame_w * scale), round(frame_h * scale)
+    left, top = (input_w - width) // 2, (input_h - height) // 2
+    padded = np.full((input_h, input_w, 3), 114, dtype=np.uint8)
+    padded[top:top + height, left:left + width] = cv2.resize(frame, (width, height))
+    blob = cv2.dnn.blobFromImage(padded, 1 / 255.0, swapRB=True)
+    outputs = model.run(None, {input_info.name: blob})
+    detections = next(output[0].T for output in outputs if output.ndim == 3)
+    prototypes = next(output[0] for output in outputs if output.ndim == 4)
+    channels, mask_h, mask_w = prototypes.shape
+    if detections.shape[1] != 84 + channels:
+        raise ValueError("Expected a COCO YOLO11-seg ONNX export without embedded NMS")
+
+    x, y, w, h = face_box
+    face_x = (x + w / 2) * scale + left
+    face_y = (y + h / 2) * scale + top
+    center_x, center_y, box_w, box_h, score = detections[:, :5].T
+    candidates = detections[
+        (score >= 0.25)
+        & (np.abs(center_x - face_x) <= box_w / 2)
+        & (np.abs(center_y - face_y) <= box_h / 2)
+    ]
+    if not len(candidates):
+        return None
+
+    row = candidates[np.argmax(candidates[:, 4])]
+    logits = (row[-channels:] @ prototypes.reshape(channels, -1)).reshape(mask_h, mask_w)
+    mask = cv2.resize(logits, (input_w, input_h))
+    cx, cy, bw, bh = row[:4]
+    x0, x1 = np.clip([math.floor(cx - bw / 2), math.ceil(cx + bw / 2)], 0, input_w)
+    y0, y1 = np.clip([math.floor(cy - bh / 2), math.ceil(cy + bh / 2)], 0, input_h)
+    selected = np.zeros_like(mask, dtype=np.uint8)
+    selected[y0:y1, x0:x1] = mask[y0:y1, x0:x1] > 0
+    return cv2.resize(selected[top:top + height, left:left + width], (frame_w, frame_h),
+                      interpolation=cv2.INTER_NEAREST).astype(bool)
+
+
 def face_segmentation_overlay(frame, box, cv2, np):
     with _MASK_LOCK:
         runtime = load_face_segmenter()
@@ -316,8 +370,8 @@ def face_segmentation_overlay(frame, box, cv2, np):
         model, input_index, output_index = runtime
         height, width = frame.shape[:2]
         x, y, w, h = box
-        left, top = max(0, round(x - w * .4)), max(0, round(y - h * .4))
-        right, bottom = min(width, round(x + w * 1.4)), min(height, round(y + h * 1.3))
+        left, top = max(0, round(x - w * .65)), max(0, round(y - h * .85))
+        right, bottom = min(width, round(x + w * 1.65)), min(height, round(y + h * 1.8))
         if right <= left or bottom <= top:
             return None
         region = cv2.resize(frame[top:bottom, left:right], (256, 256))
@@ -325,13 +379,19 @@ def face_segmentation_overlay(frame, box, cv2, np):
         model.set_tensor(input_index, (rgb / np.float32(127.5) - 1)[None])
         model.invoke()
         probabilities = model.get_tensor(output_index)[0]
-    skin = (np.argmax(probabilities, axis=-1) == 3).astype(np.uint8)
-    if not skin.any():
+        person_runtime = load_person_segmenter()
+        person = person_mask_for_face(person_runtime, frame, box, cv2, np) if person_runtime else None
+    labels = np.argmax(probabilities, axis=-1)
+    # Selfie Multiclass labels 1 and 3 are hair and facial skin.
+    head = cv2.resize(np.isin(labels, (1, 3)).astype(np.uint8), (right - left, bottom - top),
+                      interpolation=cv2.INTER_NEAREST).astype(bool)
+    if person is not None:
+        expanded = cv2.dilate(person.astype(np.uint8), np.ones((5, 5), dtype=np.uint8))
+        head &= expanded[top:bottom, left:right].astype(bool)
+    if not head.any():
         return None
-    mask = np.zeros((height, width), dtype=np.uint8)
-    mask[top:bottom, left:right] = cv2.resize(skin, (right - left, bottom - top), interpolation=cv2.INTER_NEAREST)
     rgba = np.zeros((height, width, 4), dtype=np.uint8)
-    rgba[mask > 0] = (190, 220, 92, 100)
+    rgba[top:bottom, left:right][head] = (35, 35, 255, 155)
     ok, png = cv2.imencode(".png", rgba)
     return base64.b64encode(png.tobytes()).decode("ascii") if ok else None
 
