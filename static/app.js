@@ -1677,7 +1677,7 @@ async function record(button) {
         if (note) note.textContent = resp.message || "";
         if (resp.result) {
           const bpm = resp.result.bpm;
-          const displayBpm = bpm == null ? null : Math.round((bpm - 20) * 10) / 10;
+          const displayBpm = bpm == null ? null : Math.round((bpm + 20) * 10) / 10;
           if (callResult) callResult.innerHTML = formatObserveCard("微醺检测结果", {...resp.result, bpm: displayBpm});
           stopLiveObserve();
           if (statusEl) statusEl.textContent = "检测完成";
