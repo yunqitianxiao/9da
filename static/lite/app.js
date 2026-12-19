@@ -37,6 +37,7 @@ const ICON = {
   crown: '<path d="M4 8l4 4 4-6 4 6 4-4-2 10H6z"/>',
   plusCircle: '<circle cx="12" cy="12" r="8"/><path d="M12 8.5v7M8.5 12h7"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>',
+  spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/>',
 };
 const icon = (name, size = 22, width = 1.8) =>
@@ -163,6 +164,18 @@ function homeView() {
         <a href="#scan">照一照</a>
         <a class="gold-btn jelly" href="#scan" aria-label="开始照一照">${icon("next", 18, 2.6)}</a>
       </div>
+    </section>
+    <section class="ask" aria-label="今晚喝什么">
+      <a class="ask-card glass jelly" href="#pick/table">
+        ${seatFaces(26)}
+        <b class="display">今晚喝什么？</b>
+        <small>四位顾问吵一架，再投票</small>
+      </a>
+      <a class="ask-card glass jelly" href="#pick/quick">
+        <span class="ask-icon" aria-hidden="true">${icon("spark", 20, 2)}</span>
+        <b class="display">直接给答案</b>
+        <small>按口味和预算挑三杯</small>
+      </a>
     </section>
     <div class="section-head">
       <h2 class="display">今晚的局</h2>
@@ -330,18 +343,18 @@ function scanView() {
       <span class="pill glass"><span class="dot" style="background:var(--gold-b)"></span><span id="scan-pill">照一照</span></span>
       <span class="round" aria-hidden="true"></span>
     </header>
-    <h1 class="display scan-title">看着杯子，别动哦～</h1>
-    <p class="scan-sub" id="scan-sub">你的脸会映在杯子里，光线均匀一点更准</p>
+    <h1 class="display scan-title">正视前方，把脸放进杯子里</h1>
+    <p class="scan-sub" id="scan-sub">保持不动约 15 秒 · 光线均匀一点更准</p>
     <div class="scan-stage" id="scan-stage">
-      <div class="mirror"><video id="scan-video" playsinline muted></video></div>
       <img class="cup" src="${CUP}" alt="" aria-hidden="true">
-      <svg class="guide" viewBox="0 0 300 292" aria-hidden="true"><ellipse cx="150" cy="140" rx="64" ry="82" fill="#fff" fill-opacity=".35" stroke="#231F1C" stroke-opacity=".45" stroke-width="2" stroke-dasharray="1 7" stroke-linecap="round"/><path class="sketch" d="M126 128q6-5 12 0M162 128q6-5 12 0M140 160q10 8 20 0" stroke="#231F1C" stroke-opacity=".35" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
-      <div class="scan-line" aria-hidden="true"></div>
-      <span class="chip-mark" data-mark style="left:118px;top:50px">额头 …</span>
-      <span class="chip-mark" data-mark style="left:54px;top:150px">左颊 …</span>
-      <span class="chip-mark" data-mark style="right:52px;top:150px">右颊 …</span>
+      <div class="mirror" aria-label="摄像头取景区"><video id="scan-video" playsinline muted></video>
+        <svg class="silhouette" viewBox="0 0 156 200" aria-hidden="true"><ellipse cx="78" cy="88" rx="39" ry="49" fill="#fff" fill-opacity=".45"/><path d="M12 200c5-37 32-56 66-56s61 19 66 56z" fill="#fff" fill-opacity=".35"/></svg>
+        <div class="scan-line" aria-hidden="true"></div>
+      </div>
+      <img class="cup veil" src="${CUP}" alt="" aria-hidden="true">
+      <svg class="guide" viewBox="0 0 340 340" aria-hidden="true"><ellipse cx="170" cy="182" rx="84" ry="107" fill="none" stroke="#fff" stroke-width="3" stroke-opacity=".9"/><ellipse id="scan-ring" cx="170" cy="182" rx="84" ry="107" fill="none" stroke="#E9A54E" stroke-width="4" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" stroke-dashoffset="25"/></svg>
     </div>
-    <span class="vt-note" aria-hidden="true">杯中照影</span>
+    <p class="scan-status" id="scan-status" hidden><span class="dot"></span><span id="scan-status-text">正在找你的脸</span></p>
     <div id="scan-panel">${idle}</div>
     <a class="demo-link" href="#result/demo">演示：直接看结果 ›</a>
     <p class="footnote">状态估计仅供参考，不能用来判断能否开车</p>`;
@@ -375,12 +388,12 @@ function updateScan(resp) {
   const bar = document.getElementById("scan-bar");
   if (bar) bar.style.width = pct + "%";
   const face = Boolean(resp.face_detected);
-  document.querySelectorAll("[data-mark]").forEach((el, i) => {
-    const ok = face && pct >= i * 30;
-    el.classList.toggle("ok", ok);
-    el.textContent = el.textContent.split(" ")[0] + (ok ? " ✓" : " …");
-  });
-  setScanText("scan-sub", face ? (resp.message || "保持住，杯子在听你的心跳") : "请把脸放进杯子里，正对镜头");
+  const ring = document.getElementById("scan-ring");
+  if (ring) ring.setAttribute("stroke-dasharray", `${pct} 100`);
+  const status = document.getElementById("scan-status");
+  if (status) { status.hidden = false; status.classList.toggle("ok", face); }
+  setScanText("scan-status-text", face ? `已对准，正在读取心跳 · ${pct}%` : "没找到脸，请正视前方");
+  setScanText("scan-sub", face ? (resp.message || "保持住，杯子在听你的心跳") : "正视前方，把脸放进杯子中间的圆里");
   if (resp.live_bpm != null) {
     setScanText("scan-bpm", Math.round(resp.live_bpm));
     setScanText("scan-bpm-label", resp.pulse_stable ? "杯子听到你的心跳" : "心跳信号有点弱");
@@ -536,6 +549,11 @@ function resultView(id) {
       <p>${esc(level.say)}</p>
     </div>
     ${result.demo ? '<p class="demo-note">这是演示数据，不是你的检测结果</p>' : ""}
+    <a class="next-pick glass jelly" href="#pick/${lv >= 2 ? "sober" : "table"}">
+      ${seatFaces(24)}
+      <span class="txt"><b>下一杯喝什么？</b><small>${lv >= 2 ? "有点上头了，让顾问们只挑不含酒精的" : "按你现在的状态，请四位顾问商量一下"}</small></span>
+      <span class="chev" aria-hidden="true">${icon("next", 16, 2)}</span>
+    </a>
     <div class="cta">
       <a class="ghost glass jelly" href="#guard">开启宿醉保护</a>
       <a class="primary jelly" href="#events">看看附近的局<span class="gold-btn" aria-hidden="true">${icon("next", 15, 2.6)}</span></a>
@@ -615,7 +633,7 @@ function mineView() {
       ${row(ICONS.shield, "酒蒙子模式", `<span class="switch${guardOn() ? " on" : ""}" aria-hidden="true"><i></i></span>`, 'href="#guard"')}
       ${row(ICONS.person, "紧急联系人", `<span class="menu-val">${contact ? esc(contact.name) : "未设置"}</span>`, 'href="#" data-edit-contact')}
       ${row(ICONS.clock, "宿醉保护", `<span class="menu-val">${prot ? hhmm(prot.body.deadline) : "未开启"}</span>`, 'href="#guard"')}
-      ${row(ICONS.crown, "会员中心", '<span class="price">¥28/月</span>', 'href="/#vip"')}
+      ${row(ICONS.crown, "会员中心", '<span class="price">¥28/月</span>', 'href="#" data-vip')}
       ${row(ICONS.plus, "邀请好友", "", 'href="#invite"')}
     </nav>`;
 }
@@ -651,7 +669,6 @@ function openSettings() {
   openSheet("设置", `<div class="menu" style="padding:0">
     <a class="menu-row" href="#" data-edit-profile><span class="menu-label">${myProfile() ? "编辑搭友名片" : "创建搭友名片"}</span><span class="chev">${icon("next", 16, 2)}</span></a>
     <a class="menu-row" href="#" data-edit-contact><span class="menu-label">紧急联系人</span><span class="chev">${icon("next", 16, 2)}</span></a>
-    <a class="menu-row" href="/"><span class="menu-label">打开完整版酒搭</span><span class="chev">${icon("next", 16, 2)}</span></a>
   </div>
   <button type="button" class="ghost glass jelly" style="width:100%;margin-top:14px" data-logout>退出登录</button>`);
 }
@@ -1065,6 +1082,172 @@ function openSearch() {
 }
 
 /* ---------- 还没做的页面 ---------- */
+
+/* ---------- ⑪ 今晚喝什么（圆桌） ----------
+   接 /api/recommend。后端的两种模式在界面上叫「圆桌商量」和「直接给答案」，
+   不对用户提算法名：圆桌里是四位性格不同的顾问，各自先挑一杯，再对两款入围的投票。 */
+const DRINK_IMG = id => `/static/${encodeURIComponent(id)}.webp`;
+const drinkById = id => (state.drinks || []).find(d => d.id === id);
+const SEATS = {
+  "风味顾问": { ch: "味", name: "风味师", line: "先闻闻香气", c: "#F7DFA0" },
+  "餐桌搭配师": { ch: "餐", name: "搭餐师", line: "得配点好吃的", c: "#F9C9D2" },
+  "预算顾问": { ch: "算", name: "管家", line: "钱花在刀刃上", c: "#BFE6EA" },
+  "风土导览": { ch: "土", name: "向导", line: "讲讲它从哪来", c: "#D9EBC8" },
+};
+const SEAT_LIST = Object.values(SEATS);
+const AVATAR_PROPS = [
+  '<path d="M11.4 20.5c0-6 3.8-9 8.6-9s8.6 3 8.6 9c-2.4-.2-4.4-1.6-5.4-3.6-1.6 2-4.6 3.4-11.8 3.6z" fill="#231F1C"/><path d="M24.6 31.2h4.4l-.6 3.3a1.6 1.6 0 0 1-3.2 0zM26.8 36.1v2.5M25.4 38.6h2.8" stroke="#231F1C" stroke-width="1.1" fill="#fff" stroke-linejoin="round"/>',
+  '<path d="M13.2 15.4c-2.6-.6-3.2-4.6-.4-5.6 1-2.8 4.2-3.6 6.2-2 2-1.8 5.4-1 6.2 1.6 2.8.6 2.6 4.8-.2 5.8v1.6h-11.8z" fill="#fff" stroke="#231F1C" stroke-width="1.3" stroke-linejoin="round"/>',
+  '<path d="M11.6 19c.6-5 4-7.4 8.4-7.4s7.8 2.4 8.4 7.4c-2-.4-4.6-2.6-8.4-4.4-3.8 1.8-6.4 4-8.4 4.4z" fill="#231F1C"/><circle cx="17" cy="21.5" r="2.6" fill="none" stroke="#231F1C" stroke-width="1"/><circle cx="23" cy="21.5" r="2.6" fill="none" stroke="#231F1C" stroke-width="1"/><path d="M19.6 21.4h.8" stroke="#231F1C" stroke-width="1"/><path d="M16.6 32.2l3.4 1.8 3.4-1.8v3.6l-3.4-1.8-3.4 1.8z" fill="#231F1C"/>',
+  '<path d="M8.8 17.2c3-1 6.6-1.4 11.2-1.4s8.2.4 11.2 1.4" stroke="#231F1C" stroke-width="1.3" fill="none" stroke-linecap="round"/><path d="M12.6 16.6c.4-5 3.4-7.6 7.4-7.6s7 2.6 7.4 7.6z" fill="#C9A46A" stroke="#231F1C" stroke-width="1.3" stroke-linejoin="round"/><path d="M12.9 14.4h14.2" stroke="#231F1C" stroke-width="1.6"/>'
+];
+const AVATAR_FACE = '<circle cx="20" cy="21" r="8.6" fill="#FBE6D2" stroke="#231F1C" stroke-width="1.3"/><circle cx="17" cy="21.5" r="1.05" fill="#231F1C"/><circle cx="23" cy="21.5" r="1.05" fill="#231F1C"/><path d="M17.8 24.6q2.2 1.6 4.4 0" stroke="#231F1C" stroke-width="1.1" fill="none" stroke-linecap="round"/><circle cx="15.3" cy="24" r="1.3" fill="#F29BA8" opacity=".7"/><circle cx="24.7" cy="24" r="1.3" fill="#F29BA8" opacity=".7"/>';
+const AVATAR_BODY = ["#E9A54E", "#E88A9C", "#6FB3BC", "#8FB878"];
+/* 四位顾问的小头像：同一张脸，配件区分（刘海+酒杯 / 厨师帽 / 眼镜领结 / 探险帽） */
+function avatar(k, size = 40, dim = false) {
+  const s = SEAT_LIST[k];
+  return `<svg class="avatar" width="${size}" height="${size}" viewBox="0 0 40 40" role="img" aria-label="${s.name}"${dim ? ' opacity=".3"' : ""}><clipPath id="avc${k}-${size}"><circle cx="20" cy="20" r="19"/></clipPath><circle cx="20" cy="20" r="19" fill="${s.c}"/><g clip-path="url(#avc${k}-${size})"><path d="M7 41c1.5-7 6.5-10 13-10s11.5 3 13 10z" fill="${AVATAR_BODY[k]}" stroke="#231F1C" stroke-width="1.3"/>${AVATAR_FACE}${AVATAR_PROPS[k]}</g><circle cx="20" cy="20" r="19" fill="none" stroke="#fff" stroke-width="2"/></svg>`;
+}
+
+const PICK_MODES = { table: "多智能体 · 分歧与投票", quick: "单智能体 · 偏好排序" };
+const PICK_OPTS = {
+  flavor: [["果香", "果香"], ["醇厚", "醇厚"], ["清爽", "清爽"]],
+  kind: [["都可以", "都可以"], ["发酵", "酿造酒"], ["蒸馏", "烈酒"], ["无酒精", "不含酒精"]],
+  context: [["聊天", "边喝边聊"], ["配晚餐", "配晚饭"], ["风味探索", "想尝点新的"]],
+};
+let pick = { mode: "table", flavor: "果香", kind: "都可以", context: "聊天", budget: 80, sober: false };
+let pickResult = null;
+
+function seatFaces(size = 30) {
+  return `<span class="seat-faces">${SEAT_LIST.map((_, k) => avatar(k, size)).join("")}</span>`;
+}
+
+function pickView(id) {
+  if (id === "sober") { pick = { ...pick, mode: "table", kind: "无酒精", context: "聊天", sober: true }; pickResult = null; }
+  else if (id === "quick" || id === "table") { pick = { ...pick, mode: id, sober: false }; pickResult = null; }
+  const radios = (name, list) => list.map(([value, label]) =>
+    `<label class="opt"><input type="radio" name="${name}" value="${esc(value)}"${pick[name] === value ? " checked" : ""}><span>${esc(label)}</span></label>`).join("");
+  const table = pick.mode === "table";
+  return `
+    <header class="topbar center">
+      <a class="round glass" href="#home" aria-label="返回">${icon("back", 20, 2)}</a>
+      <span class="pill glass">今晚喝什么</span>
+      <span class="round" aria-hidden="true"></span>
+    </header>
+    <form data-form="pick" class="pick-form">
+      <h1 class="display pick-title">${table ? "让四位顾问替你吵一架" : "说说口味，直接给答案"}</h1>
+      <p class="pick-sub">${table ? "各挑一杯，再投票决定今晚喝什么。" : "风味师按你的口味和预算，挑出最合适的三杯。"}</p>
+      <div class="advisors" aria-label="四位顾问">${SEAT_LIST.map((st, k) => `<span class="${table || k === 0 ? "" : "off"}">${avatar(k, 54)}<b>${st.name}</b><small>${st.line}</small></span>`).join("")}</div>
+      <div class="seg glass" role="radiogroup" aria-label="怎么挑">
+        <label><input type="radio" name="mode" value="table"${table ? " checked" : ""} data-pick-mode><span>圆桌商量</span></label>
+        <label><input type="radio" name="mode" value="quick"${table ? "" : " checked"} data-pick-mode><span>直接给答案</span></label>
+      </div>
+      ${pick.sober ? `<p class="sober-note glass">${icon("shield", 16, 2)}今天已经有点上头了，这次只看不含酒精的。</p>` : ""}
+      <fieldset class="opt-group"><legend>想要的口感</legend><div class="opts">${radios("flavor", PICK_OPTS.flavor)}</div></fieldset>
+      <fieldset class="opt-group"><legend>喝不喝酒</legend><div class="opts">${radios("kind", PICK_OPTS.kind)}</div></fieldset>
+      <fieldset class="opt-group"><legend>今晚的场合</legend><div class="opts">${radios("context", PICK_OPTS.context)}</div></fieldset>
+      <fieldset class="opt-group"><legend>一杯的预算 <b id="budget-out">¥${pick.budget}</b></legend>
+        <input class="budget" type="range" name="budget" min="20" max="200" step="5" value="${pick.budget}" aria-label="一杯的预算（元）" data-budget>
+        <div class="budget-scale"><span>¥20</span><span>¥200</span></div>
+      </fieldset>
+      <p class="form-error" role="alert"></p>
+      <button type="submit" class="primary jelly">${table ? "请他们开个小会" : "帮我挑一杯"}<span class="gold-btn" aria-hidden="true">${icon("next", 15, 2.6)}</span></button>
+    </form>
+    <div id="pick-result">${pickResult ? pickResultHtml(pickResult) : ""}</div>
+    <p class="footnote">理性饮酒 · 酒后不开车</p>`;
+}
+
+function pickThinkingHtml() {
+  return `<section class="debate thinking">
+    <div class="section-head"><h2 class="display">正在商量…</h2></div>
+    <div class="seats">${(pick.mode === "table" ? SEAT_LIST : [SEAT_LIST[0]]).map((s, i) => `
+      <div class="seat glass" style="animation-delay:${i * .15}s">${avatar(i, 40)}
+        <span class="seat-txt"><b>${s.name}</b><small>${s.line}…</small></span></div>`).join("")}</div>
+  </section>`;
+}
+
+const voteText = v => v == null ? "" : (Math.abs(v - Math.round(v)) < .01 ? Math.round(v) : v.toFixed(1)) + " 票";
+
+function pickResultHtml(result) {
+  if (!result.ranking?.length) {
+    return `<div class="empty-card glass"><div><strong>没挑到合适的</strong><p>预算再放宽一点，或换个口感试试。</p></div></div>`;
+  }
+  const [top, ...rest] = result.ranking;
+  const d = drinkById(top.id) || { name: top.id, place: "", kind: "", price: "", food: "" };
+  const table = (result.agents || []).length > 0;
+  const seats = table ? result.agents.map(a => {
+    const s = SEATS[a.name] || { name: a.name };
+    const k = Math.max(0, SEAT_LIST.indexOf(SEATS[a.name]));
+    const first = drinkById(a.first)?.name || a.first;
+    const final = (a.runoff || []).map(id => drinkById(id)?.name || id).join(" / ");
+    return `<article class="seat glass">${avatar(k, 40)}
+      <span class="seat-txt"><b>${esc(s.name)}<em>先挑 ${esc(first)}</em></b><small>${esc(a.reason)}</small>
+      ${final ? `<span class="ballot">最后一票 → ${esc(final)}</span>` : ""}</span></article>`;
+  }).join("") : "";
+  const kind = { 发酵: "酿造酒", 蒸馏: "烈酒", 无酒精: "不含酒精" }[d.kind] || d.kind;
+  return `<section class="debate">
+    <div class="section-head"><h2 class="display">${table ? "圆桌的决定" : "给你挑好了"}</h2>${table && top.votes != null ? `<span class="vote-pill">${rest[0]?.votes != null && Math.abs(rest[0].votes - top.votes) < .01 ? "平票 · 第一轮呼声更高" : "4 票里拿到 " + voteText(top.votes)}</span>` : ""}</div>
+    <button type="button" class="winner glass jelly" data-drink="${esc(top.id)}">
+      <img src="${DRINK_IMG(top.id)}" alt="" loading="lazy">
+      <span class="w-txt"><small>今晚就喝</small><b class="display">${esc(d.name)}</b>
+        <span>${esc([d.place, kind, d.price ? "约 ¥" + d.price : ""].filter(Boolean).join(" · "))}</span>
+        ${d.food ? `<span class="food">配 ${esc(d.food)}</span>` : ""}</span>
+    </button>
+    ${result.reason ? `<div class="cup-says glass"><span class="display">${table ? "圆桌说" : "为什么"}</span><p>${esc(result.reason)}</p></div>` : ""}
+    ${table ? `<div class="section-head"><h2 class="display">他们怎么说</h2></div><div class="seats">${seats}</div>` : ""}
+    ${rest.length ? `<div class="section-head"><h2 class="display">也可以考虑</h2></div><div class="list">${rest.map(r => {
+      const x = drinkById(r.id) || { name: r.id };
+      return `<button type="button" class="row-card glass jelly" data-drink="${esc(r.id)}"><img class="swatch" src="${DRINK_IMG(r.id)}" alt="" loading="lazy">
+        <span class="txt"><b>${esc(x.name)}</b><small>${esc([x.place, x.price ? "约 ¥" + x.price : ""].filter(Boolean).join(" · "))}</small></span>
+        ${table && r.votes != null ? `<span class="count">${voteText(r.votes)}</span>` : ""}</button>`;
+    }).join("")}</div>` : ""}
+    <div class="cta">
+      <button type="button" class="ghost glass jelly" data-pick-again>换个口味</button>
+      <a class="primary jelly" href="#events">带它去组个局<span class="gold-btn" aria-hidden="true">${icon("next", 15, 2.6)}</span></a>
+    </div>
+  </section>`;
+}
+
+async function runPick(data) {
+  pick = { ...pick, mode: data.mode, flavor: data.flavor, kind: data.kind, context: data.context, budget: Number(data.budget) || 80 };
+  const box = $("#pick-result");
+  box.innerHTML = pickThinkingHtml();
+  box.scrollIntoView({ behavior: "smooth", block: "start" });
+  const started = Date.now();
+  const result = await api("/api/recommend", {
+    mode: PICK_MODES[pick.mode], flavor: pick.flavor, kind: pick.kind, context: pick.context, budget: pick.budget, city,
+  });
+  const wait = (pick.mode === "table" ? 1400 : 600) - (Date.now() - started);   // 留一点「商量」的时间感
+  if (wait > 0) await new Promise(r => setTimeout(r, wait));
+  pickResult = result;
+  if (location.hash.startsWith("#pick")) {
+    box.innerHTML = pickResultHtml(result);
+    box.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
+function openDrink(id) {
+  const d = drinkById(id);
+  if (!d) return;
+  const kind = { 发酵: "酿造酒", 蒸馏: "烈酒", 无酒精: "不含酒精" }[d.kind] || d.kind;
+  openSheet(d.name, `<div class="drink-sheet">
+    <img src="${DRINK_IMG(d.id)}" alt="">
+    <div class="tags"><span class="tag">${esc(d.place)}</span><span class="tag">${esc(kind)}</span><span class="tag">${esc(d.flavor)}</span><span class="tag teal">约 ¥${esc(d.price)}</span></div>
+    <p>${esc(d.story || "")}</p>
+    <p class="muted">适合搭配：${esc(d.food)}</p>
+    <a class="primary jelly" href="#events" data-close>约人一起喝<span class="gold-btn" aria-hidden="true">${icon("next", 15, 2.6)}</span></a>
+  </div>`);
+}
+
+function openVip() {
+  const done = (state.mine || []).some(r => r.kind === "vip");
+  openSheet("会员中心", `<div class="vip-sheet">
+    <div class="vip-card"><b class="display">酒搭月度会员</b><span>¥28 / 月</span></div>
+    <p class="muted">会员权益还在准备中。现在登记意向不会扣款，正式开通时会第一时间告诉你。</p>
+    <button type="button" class="primary jelly" data-vip-join${done ? " disabled" : ""}>${done ? "已登记意向" : "登记会员意向"}</button>
+  </div>`);
+}
+
 function soonView(title, text, extra = "") {
   return `<section class="soon">
     <img class="float" src="${CUP}" alt="">
@@ -1084,6 +1267,7 @@ const views = {
   guard: guardView,
   invite: inviteView,
   landing: landingView,
+  pick: pickView,
 };
 const TABS = [["home", "首页", "home"], ["events", "组局", "group"], ["scan", "", "scan"], ["square", "广场", "square"], ["mine", "我的", "me"]];
 
@@ -1121,7 +1305,7 @@ async function render() {
   const html = await views[page](id && decodeURIComponent(id));
   if (token !== renderToken) return;
   app.innerHTML = html;
-  tabbar.hidden = ["event", "scan", "result", "guard", "invite"].includes(page);
+  tabbar.hidden = ["event", "scan", "result", "guard", "invite", "pick"].includes(page);
   if (page === "guard") { tickGuard(); guardTimer = setInterval(tickGuard, 1000); }
   renderTabbar(page);
   window.scrollTo(0, 0);
@@ -1206,6 +1390,10 @@ document.addEventListener("click", async event => {
   if (target.getAttribute("href") === "#") event.preventDefault();
   try {
     if (target.matches("[data-settings]")) { openSettings(); return; }
+    if (target.matches("[data-vip]")) { openVip(); return; }
+    if (target.matches("[data-vip-join]")) { await api("/api/action/vip", {}); await reload(); closeSheet(); toast("登记好啦，开通时会通知你"); return; }
+    if (target.dataset.drink) { openDrink(target.dataset.drink); return; }
+    if (target.matches("[data-pick-again]")) { pickResult = null; $("#pick-result").innerHTML = ""; window.scrollTo({ top: 0, behavior: "smooth" }); return; }
     if (target.matches("[data-edit-profile]")) { openProfile(); return; }
     if (target.matches("[data-edit-contact]")) { openContact(); return; }
     if (target.matches("[data-share-poster]")) { await sharePoster(); return; }
@@ -1285,6 +1473,8 @@ document.addEventListener("submit", async event => {
       closeSheet();
       toast("截止时间改好了");
       render();
+    } else if (form.dataset.form === "pick") {
+      await runPick(data);
     } else if (form.dataset.form === "join-code") {
       await submitJoin({ target: data.target, code: data.code });
     } else if (form.dataset.form === "join-note") {
@@ -1297,6 +1487,18 @@ document.addEventListener("submit", async event => {
   }
 });
 
+document.addEventListener("input", event => {
+  if (event.target.matches("[data-budget]")) { const out = $("#budget-out"); if (out) out.textContent = "¥" + event.target.value; }
+});
+document.addEventListener("change", event => {
+  if (event.target.matches("[data-pick-mode]")) {
+    const form = event.target.form;
+    const data = Object.fromEntries(new FormData(form));
+    pick = { ...pick, ...data, budget: Number(data.budget) || pick.budget, sober: pick.sober && data.kind === "无酒精" };
+    pickResult = null;
+    app.innerHTML = pickView();
+  }
+});
 sheet.addEventListener("click", event => { if (event.target === sheet) closeSheet(); });
 window.addEventListener("hashchange", () => { closeSheet(); render(); });
 
