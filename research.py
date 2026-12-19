@@ -318,6 +318,8 @@ def _consistent_pulse(wave, fps, pulse_peak, np):
 
 def _face_color_pulse(images, times, pulse_peak, np):
     """Estimate a fallback pulse from measured RGB changes in facial regions."""
+    if len(times) < 2:
+        return None, 0.0
     duration = times[-1] - times[0]
     if duration < 3 or (len(times) - 1) / duration < 7:
         return None, 0.0
@@ -365,12 +367,22 @@ class _StreamSession:
         self.samples = []
         self.wave = []
         self.capture_times = []
+        self.segments = []
+        self.segment = 0
         self.state = self.initial_state
         self.box = None
         self.miss_count = 0
         self.frames_since_infer = 0
         self.last_result = None
         self.tracked_seconds = 0.0
+        self.shift_count = 0
+
+    def pause_tracking(self):
+        if self.box is not None:
+            self.segment += 1
+        self.state = self.initial_state
+        self.box = None
+        self.miss_count = 0
         self.shift_count = 0
 
 
@@ -433,8 +445,9 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
                 stamp = previous + 1 / fps if previous is not None else 0.0
             elif previous is not None and stamp <= previous:
                 continue
-            elif previous is not None and stamp - previous > 2.5:
-                sess.reset()
+            if previous is not None and stamp - previous > 0.6:
+                sess.pause_tracking()
+            if sess.box is None:
                 previous = None
             dt = np.float32(stamp - previous if previous is not None else 1 / fps)
             if not raw:
@@ -448,9 +461,9 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
                 boxes = pipe["face_boxes"](win.detector, frame)
             if len(boxes) != 1:
                 sess.miss_count += 1
-                if sess.miss_count >= fps or (previous is not None and stamp - previous >= 2.5):
-                    sess.reset()
-                    status_msg = "未检测到单人正脸，请保持单人正对镜头" if len(boxes) == 0 else "检测到多张人脸，请保持单人入镜"
+                if sess.miss_count >= 5:
+                    sess.pause_tracking()
+                status_msg = "采集已暂停，请重新正对镜头" if len(boxes) == 0 else "采集已暂停，请保持单人入镜"
                 continue
 
             box = boxes[0]
@@ -459,8 +472,9 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
                 if shift > 0.8 * float(sess.box[2]):
                     sess.shift_count += 1
                     if sess.shift_count < max(3, fps // 3):
+                        status_msg = "正在重新锁定人脸，已保留采集进度"
                         continue
-                    sess.reset()
+                    sess.pause_tracking()
                     previous = None
                     dt = np.float32(1 / fps)
             sess.shift_count = 0
@@ -483,12 +497,14 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
             sess.samples.append((rgb, redness))
             sess.wave.append(float(val))
             sess.capture_times.append(stamp)
+            sess.segments.append(sess.segment)
             if previous is not None:
                 sess.tracked_seconds += min(stamp - previous, 1.5 / fps)
             if len(sess.samples) > target_frames:
                 sess.samples = sess.samples[-target_frames:]
                 sess.wave = sess.wave[-target_frames:]
                 sess.capture_times = sess.capture_times[-target_frames:]
+                sess.segments = sess.segments[-target_frames:]
             sess.miss_count = 0
             sess.frames_since_infer += 1
             face_detected = True
@@ -505,10 +521,12 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
         bpm = None
         share = 0.0
         uniform_wave = None
-        if len(sess.wave) >= 30:
-            wave_arr = np.asarray(sess.wave, dtype=np.float64)
+        runs = np.split(np.arange(n_frames), np.flatnonzero(np.diff(sess.segments)) + 1)
+        pulse_run = max(runs, key=len)
+        times = np.asarray(sess.capture_times, dtype=np.float64)[pulse_run]
+        if len(pulse_run) >= 30:
+            wave_arr = np.asarray(sess.wave, dtype=np.float64)[pulse_run]
             if np.isfinite(wave_arr).all():
-                times = np.asarray(sess.capture_times, dtype=np.float64)
                 duration = times[-1] - times[0]
                 if duration >= 3.0:
                     grid = np.linspace(times[0], times[-1], len(times))
@@ -520,6 +538,8 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
             faces, redness_list = zip(*sess.samples)
             images = np.asarray(faces, dtype=np.float32) / 255.0
             motion = np.mean(np.abs(np.diff(images, axis=0)), axis=(1, 2, 3))
+            continuous = np.diff(sess.segments) == 0
+            motion = motion[continuous] if np.any(continuous) else np.zeros(1)
             signal_vals = [
                 float(np.median(redness_list)),
                 float(np.percentile(redness_list, 75) - np.percentile(redness_list, 25)),
@@ -545,7 +565,7 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
             final_share = share
             if final_bpm is None:
                 final_bpm, final_share = _face_color_pulse(
-                    images, np.asarray(sess.capture_times, dtype=np.float64), pipe["pulse_peak"], np,
+                    images[pulse_run], times, pipe["pulse_peak"], np,
                 )
                 if final_bpm is not None:
                     pulse_quality = "低置信度估算：使用面部颜色变化计算"
