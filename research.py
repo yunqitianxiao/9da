@@ -280,7 +280,9 @@ def overview():
 _STREAM_LOCK = Lock()
 _STREAM_SESSIONS = {}
 _MODEL_LOCK = Lock()
-_TRACK_SECONDS = 15
+_TRACK_SECONDS = 12
+_MIN_TRACK_FPS = 8
+_MIN_TRACK_FRAMES = _TRACK_SECONDS * _MIN_TRACK_FPS
 _PULSE_RETRY_SECONDS = 8
 
 
@@ -411,7 +413,7 @@ def start_stream():
     return {
         "session_id": sid,
         "fps": int(pipe["FPS"]),
-        "target_frames": int(pipe["FRAMES"]),
+        "target_frames": _MIN_TRACK_FRAMES,
         "min_bpm_frames": 45,
         "target_seconds": _TRACK_SECONDS,
     }
@@ -434,7 +436,7 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
     cv2 = pipe["cv2"]
     np = pipe["np"]
     fps = int(pipe["FPS"])
-    target_frames = int(pipe["FRAMES"])
+    window_frames = int(pipe["FRAMES"])
     with sess.lock:
         sess.last_active = time.monotonic()
         face_detected = False
@@ -502,12 +504,12 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
             sess.capture_times.append(stamp)
             sess.segments.append(sess.segment)
             if previous is not None:
-                sess.tracked_seconds += min(stamp - previous, 1.5 / fps)
-            if len(sess.samples) > target_frames:
-                sess.samples = sess.samples[-target_frames:]
-                sess.wave = sess.wave[-target_frames:]
-                sess.capture_times = sess.capture_times[-target_frames:]
-                sess.segments = sess.segments[-target_frames:]
+                sess.tracked_seconds += min(stamp - previous, 1.5 / _MIN_TRACK_FPS)
+            if len(sess.samples) > window_frames:
+                sess.samples = sess.samples[-window_frames:]
+                sess.wave = sess.wave[-window_frames:]
+                sess.capture_times = sess.capture_times[-window_frames:]
+                sess.segments = sess.segments[-window_frames:]
             sess.miss_count = 0
             sess.frames_since_infer += 1
             face_detected = True
@@ -539,7 +541,8 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
                     if bpm is not None and math.isfinite(bpm) and share > sess.best_pulse[1]:
                         sess.best_pulse = (bpm, share)
 
-        if n_frames >= target_frames and sess.tracked_seconds >= _TRACK_SECONDS and (sess.last_result is None or sess.frames_since_infer >= 30):
+        enough_samples = n_frames >= _MIN_TRACK_FRAMES and sess.tracked_seconds >= _TRACK_SECONDS
+        if enough_samples and (sess.last_result is None or sess.frames_since_infer >= 30):
             faces, redness_list = zip(*sess.samples)
             images = np.asarray(faces, dtype=np.float32) / 255.0
             motion = np.mean(np.abs(np.diff(images, axis=0)), axis=(1, 2, 3))
@@ -597,7 +600,7 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
         bpm_valid = bpm is not None and math.isfinite(bpm)
         pulse_ok = face_detected and bpm_valid and share >= 0.45
         result = sess.last_result
-        progress = min(100, int(sess.tracked_seconds / _TRACK_SECONDS * 100))
+        progress = int(100 * min(1, sess.tracked_seconds / _TRACK_SECONDS, n_frames / _MIN_TRACK_FRAMES))
         if result is not None and result["bpm"] is None and time.monotonic() < sess.pulse_retry_until:
             result = None
             progress = min(99, progress)
@@ -610,7 +613,7 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
             "target_seconds": _TRACK_SECONDS,
             "face_box": norm_box,
             "frames": n_frames,
-            "target_frames": target_frames,
+            "target_frames": _MIN_TRACK_FRAMES,
             "progress": progress,
             "live_bpm": None,
             "pulse_stable": pulse_ok,
