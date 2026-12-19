@@ -554,6 +554,7 @@ form[data-form=city-custom] .btn { width: 100%; margin-top: 0; }
 .call-pill.live { background: var(--wine); }
 .face-mask { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); z-index: 1; pointer-events: none; }
 .face-mask[hidden] { display: none; }
+.call-stage:has(.face-mask:not([hidden])) .call-guide { visibility: hidden; }
 .call-wave { position: absolute; inset: auto 14px 14px; z-index: 2; width: calc(100% - 28px); height: 48px; border-radius: 12px; background: #24141fa8; border: 1px solid #fff3; backdrop-filter: blur(4px); }
 .call-wave[hidden] { display: none !important; }
 .call-guide { position: absolute; height: 72%; aspect-ratio: 3/4; border: 2px dashed #ffddab99; border-radius: 44%; z-index: 1; pointer-events: none; }
@@ -979,3 +980,55 @@ h1, h2, h3, .brand strong, .drink-main strong {
 @media (prefers-reduced-motion: reduce) {
   .heritage-moment { animation: none; }
 }
+
+/* ===== Modern polish ===== */
+html { scroll-behavior: smooth; }
+body {
+  background-image:
+    radial-gradient(1200px 600px at 8% -8%, #f6e4df 0%, transparent 58%),
+    radial-gradient(900px 520px at 98% 0%, #f2e7d8 0%, transparent 52%),
+    radial-gradient(900px 700px at 50% 108%, #efe3ea 0%, transparent 60%);
+  background-attachment: fixed;
+  transition: background-color .3s ease, color .2s ease;
+}
+* { -webkit-tap-highlight-color: transparent; }
+.card, .panel, .glass {
+  transition: transform .28s cubic-bezier(.2,.7,.3,1), box-shadow .28s ease, border-color .28s ease, background-color .28s ease;
+}
+.card:hover, .panel:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 14px 34px #5535220a, 0 30px 60px #54301e0a;
+}
+.btn, .secondary, .tag, .navbtn, .quick, .listbtn {
+  transition: transform .18s cubic-bezier(.2,.7,.3,1), box-shadow .24s ease, filter .24s ease, background-color .24s ease, color .24s ease, border-color .24s ease;
+}
+.btn:hover, .secondary:hover { transform: translateY(-2px); filter: brightness(1.04); }
+.btn:active, .secondary:active, .tag:active, .navbtn:active, .quick:active { transform: translateY(0) scale(.98); }
+.btn:focus-visible, .secondary:focus-visible, .tag:focus-visible, .navbtn:focus-visible,
+.quick:focus-visible, .listbtn:focus-visible, .card:focus-visible, .panel:focus-visible {
+  outline: 3px solid #981e3ce0; outline-offset: 3px;
+}
+.glass { border-color: #ffffffcc; }.hero { transition: transform .3s ease, box-shadow .3s ease; }
+.quick { transition: transform .22s cubic-bezier(.2,.7,.3,1), box-shadow .26s ease, background-color .26s ease; }
+.quick:hover { transform: translateY(-3px); box-shadow: 0 12px 26px #5535220d; }
+.quick-icon { transition: transform .24s ease, box-shadow .24s ease; }
+.quick:hover .quick-icon { transform: scale(1.06) rotate(-3deg); }
+.tag { transition: transform .16s ease, box-shadow .2s ease, background-color .2s ease, color .2s ease; }
+.tag:hover { transform: translateY(-1px); }
+.navbtn { transition: transform .18s ease, background-color .2s ease, color .2s ease, box-shadow .2s ease; }
+.navbtn:hover { transform: translateY(-2px); }
+.cover, .catalog-img, .culture-cover img { transition: transform .4s cubic-bezier(.2,.7,.3,1); }
+.card:hover .cover, .card:hover .catalog-img { transform: scale(1.03); }
+.atlas-cover, .atlas img { transition: transform .4s cubic-bezier(.2,.7,.3,1); }
+
+@keyframes fade-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+.section, .pagehead, .hero, .panel, .card { animation: fade-rise .45s cubic-bezier(.2,.7,.3,1) both; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, .section, .pagehead, .hero, .panel, .card { animation: none; transition: none !important; }
+}
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #d8c8c0; border-radius: 999px; border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #c9b4a9; border: 3px solid transparent; background-clip: padding-box; }

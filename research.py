@@ -11,6 +11,8 @@ import sys
 from threading import Lock
 import time
 
+from segmentation import MaskSegmenter
+
 ROOT = Path(os.environ.get("JIUDA_FACEPHYS_ROOT", Path(__file__).resolve().parent.parent / "facephys-local"))
 UPSTREAM_ROOT = Path(os.environ.get("JIUDA_FACEPHYS_UPSTREAM", ROOT.parent / "FacePhys-Release"))
 DATASET_ROOT = Path(os.environ.get("JIUDA_DRUNK_DATASET", Path.home() / "下载" / "drunk_dataset"))
@@ -67,6 +69,7 @@ def load_pipeline():
         "tree_predict": tree_predict,
         "camera_bundle": camera_bundle,
         "fusion_bundle": fusion_bundle,
+        "segmenter": MaskSegmenter(cv2, np),
     }
 
 
@@ -291,37 +294,46 @@ def load_face_segmenter():
     path = Path(os.environ.get("JIUDA_FACE_SEGMENTER", ROOT / "selfie-multiclass.tflite"))
     if not path.is_file():
         return None
-    from ai_edge_litert.interpreter import Interpreter
+    try:
+        from ai_edge_litert.interpreter import Interpreter
 
-    model = Interpreter(model_path=str(path), num_threads=1)
-    model.allocate_tensors()
-    return model, model.get_input_details()[0]["index"], model.get_output_details()[0]["index"]
+        model = Interpreter(model_path=str(path), num_threads=1)
+        model.allocate_tensors()
+        return model, model.get_input_details()[0]["index"], model.get_output_details()[0]["index"]
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return None
 
 
-def face_segmentation_overlay(frame, box, cv2, np):
+def face_segmentation_overlay(frame, box, cv2, np, segmenter=None):
     with _MASK_LOCK:
         runtime = load_face_segmenter()
-        if runtime is None:
-            return None
-        model, input_index, output_index = runtime
         height, width = frame.shape[:2]
-        x, y, w, h = box
-        left, top = max(0, round(x - w * .4)), max(0, round(y - h * .4))
-        right, bottom = min(width, round(x + w * 1.4)), min(height, round(y + h * 1.3))
-        if right <= left or bottom <= top:
+        mask = None
+        if runtime is not None:
+            model, input_index, output_index = runtime
+            x, y, w, h = box
+            left, top = max(0, round(x - w * .4)), max(0, round(y - h * .4))
+            right, bottom = min(width, round(x + w * 1.4)), min(height, round(y + h * 1.3))
+            if right <= left or bottom <= top:
+                return None
+            region = cv2.resize(frame[top:bottom, left:right], (256, 256))
+            rgb = cv2.cvtColor(region, cv2.COLOR_BGR2RGB).astype(np.float32)
+            model.set_tensor(input_index, (rgb / np.float32(127.5) - 1)[None])
+            model.invoke()
+            probabilities = model.get_tensor(output_index)[0]
+            skin = (np.argmax(probabilities, axis=-1) == 3).astype(np.uint8)
+            if skin.any():
+                mask = np.zeros((height, width), dtype=np.uint8)
+                mask[top:bottom, left:right] = cv2.resize(
+                    skin, (right - left, bottom - top), interpolation=cv2.INTER_NEAREST
+                )
+        if mask is None:
+            fallback = segmenter or MaskSegmenter(cv2, np)
+            mask = fallback.mask(frame, box)
+        if mask is None or not mask.any():
             return None
-        region = cv2.resize(frame[top:bottom, left:right], (256, 256))
-        rgb = cv2.cvtColor(region, cv2.COLOR_BGR2RGB).astype(np.float32)
-        model.set_tensor(input_index, (rgb / np.float32(127.5) - 1)[None])
-        model.invoke()
-        probabilities = model.get_tensor(output_index)[0]
-    skin = (np.argmax(probabilities, axis=-1) == 3).astype(np.uint8)
-    if not skin.any():
-        return None
-    mask = np.zeros((height, width), dtype=np.uint8)
-    mask[top:bottom, left:right] = cv2.resize(skin, (right - left, bottom - top), interpolation=cv2.INTER_NEAREST)
     rgba = np.zeros((height, width, 4), dtype=np.uint8)
-    rgba[mask > 0] = (190, 220, 92, 100)
+    rgba[mask > 0] = (255, 174, 92, 112)
     ok, png = cv2.imencode(".png", rgba)
     return base64.b64encode(png.tobytes()).decode("ascii") if ok else None
 
@@ -492,7 +504,9 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
         live_mask = None
         if face_detected and mask_frame is not None:
             try:
-                live_mask = face_segmentation_overlay(mask_frame, sess.box, cv2, np)
+                live_mask = face_segmentation_overlay(
+                    mask_frame, sess.box, cv2, np, pipe.get("segmenter")
+                )
             except (ImportError, OSError, RuntimeError, ValueError):
                 logging.getLogger(__name__).exception("Face segmentation failed")
         bpm = None

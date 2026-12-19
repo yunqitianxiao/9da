@@ -2,11 +2,11 @@
 
 手机端和电脑管理端共用 Flask + SQLite。首页 /，后台 /admin。
 
-## Android 1.6
+## Android 2.0
 
-安装包为 [jiuda-v1.9.apk](jiuda-v1.9.apk)，沿用旧版调试签名。客户端从服务器加载首页和脚本，客户端固定连接云服务器，连接失败时可以重试。更新线上网页需要单独部署。
+安装包为 [jiuda-v2.0.apk](jiuda-v2.0.apk)，沿用旧版调试签名。客户端从服务器加载首页和脚本，客户端固定连接云服务器，连接失败时可以重试。更新线上网页需要单独部署。前端已升级为现代感视觉：平滑滚动、卡片悬浮、按钮微交互、玻璃质感与进场动画，酒款图鉴收录 103 款（蒸馏 / 发酵 / 无酒精）。
 
-本次构建使用 Gradle 9.6、Android Studio 自带的 JBR 25 和 Android SDK 36。在 `android/` 目录运行 `gradle assembleDebug lintDebug`。构建会从 `templates/index.html` 和 `static/` 同步客户端资源，输出 `android/build/outputs/apk/debug/jiuda-android-debug.apk`。前端改动需要重新打包才能在已安装的客户端生效。浏览器下载取根目录下的版本包。
+本次构建使用 Gradle 9.6、Android SDK 36（platform 36 + build-tools 36.0.0）和 JDK 17+。在 `android/` 目录运行 `gradle assembleDebug lintDebug`。构建会从 `templates/index.html` 和 `static/` 同步客户端资源，输出 `android/build/outputs/apk/debug/jiuda-android-debug.apk`。前端改动需要重新打包才能在已安装的客户端生效。浏览器下载取根目录下的版本包。
 
 桌面图标使用分层矢量图，支持系统主题单色图标。可查看[图标与 Android 界面](design/jiuda-v1.6.png)、[电脑首页](design/desktop.png)和[素材说明](design/素材说明.md)。
 
@@ -27,6 +27,7 @@
 ## 模型与集成
 
 - 摄像头 GBDT 读取相邻 facephys-local/android-demo/assets/model.json。网页仅在完整脉搏链路启用且检测到稳定脉搏时显示分类。收到 FacePhys 的书面部署授权后，设置 JIUDA_FACEPHYS_AUTHORIZED=1 启用完整 rPPG + GBDT 链路。JIUDA_FACEPHYS_ROOT 可以指定已有模型工程位置。
+- 实时摄像头叠加层使用 `segmentation.py` 生成前景掩膜：默认使用 OpenCV GrabCut，不需要新增模型即可工作。若要启用 Ultralytics 实例分割模型，安装 `ultralytics` 后设置 `JIUDA_SEGMENT_MODEL` 指向本地的 `*-seg.pt` 模型；接口会优先选取与当前人脸框重叠的 person 实例掩膜，失败时自动回退到 GrabCut。掩膜以归一化轮廓点返回前端，前端按镜像摄像头和 `object-fit: cover` 重新投影。
 - 视频在处理结束后自动删除，模型结果不会写入平台、用户评分或管理端。既有摄像头版留出集平衡准确率为 55%（13 条视频）。网页上传路径的表现需要独立验证。
 - 推荐使用本地目录和可解释评分。单智能体按偏好排序，多智能体分别从风味、搭餐、预算和地域出发，先独立排序，再在两项入围饮品中决选。调饮助手按所选材料组合配方。
 - 历史摄入 XGBoost 至少需要 12 条含时长、同餐情况和摄入量的历史打卡。手动酒量可单独保存。

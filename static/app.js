@@ -28,7 +28,40 @@ const icons = {
   wine: "M7 3h10l1 6a6 6 0 1 1-12 0L7 3Zm-.8 5c4-2 7.7 2 11.5 0M12 15v6m-4 0h8",
 };
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[name] || icons.spark}"/></svg>`;
-const art = id => `/static/${encodeURIComponent(id)}.webp`;
+const ART = {
+  // 蒸馏
+  baijiu: "baijiu", fengxing: "baijiu", yaobai: "baijiu", tegang: "baijiu", dingcui: "baijiu",
+  laobaigan: "baijiu", erguotou: "baijiu", baijiu_qing: "baijiu", baicao: "baijiu", huijiu: "baijiu",
+  songhe: "baijiu", yike: "baijiu", hebing: "baijiu", xiaoqu: "baijiu", jiangxiang: "jiangxiang",
+  whisky: "whisky", bourbon: "whisky", rye: "whisky", single_malt: "whisky", vodka: "whisky",
+  rum: "whisky", dark_rum: "whisky", tequila: "whisky", mezcal: "whisky", cognac: "whisky",
+  grappa: "whisky", calvados: "whisky", absinthe: "whisky",
+  gin: "gin", gin_sloe: "gin",
+  // 发酵 · 葡萄酒
+  redwine: "redwine", bordeaux: "redwine", shiraz: "redwine", malbec: "redwine", pinot: "redwine",
+  vino_noble: "redwine", nebbiolo: "redwine", orange_wine: "redwine",
+  whitewine: "whitewine", sauvignon: "whitewine", riesling: "whitewine", chardonnay: "whitewine",
+  champagne: "champagne", sekt: "champagne", prosecco: "champagne", cava: "champagne", petnat: "champagne",
+  rose: "champagne", aperol: "champagne", campari: "champagne",
+  vermouth: "redwine", port: "redwine", sherry: "redwine",
+  // 发酵 · 啤酒与谷物
+  ipa: "ipa", stout: "stout", beer: "beer", lager: "ipa", sour: "ipa", wheat_beer: "ipa",
+  trappist: "stout", saison: "ipa", lambic: "stout",
+  // 发酵 · 清酒/黄酒/米酒/果酒
+  sake: "sake", junmai: "sake", ginjo: "sake",
+  huangjiu: "huangjiu", huadiao: "huangjiu",
+  mijiu: "mijiu", mijiu_hunan: "mijiu", yuemei: "mijiu",
+  umeshu: "umeshu", shidui: "umeshu", mead: "ipa", cider: "ipa", perry: "ipa", fruit_wine: "redwine",
+  // 无酒精
+  spritz: "spritz", oolong_spark: "oolong_spark", oolong: "oolong_spark", jasmine: "oolong_spark",
+  puer: "huangjiu", matcha: "oolong_spark", kombucha: "oolong_spark", lemon_spark: "spritz",
+  berry_fizz: "spritz", ginger_ale: "spritz", cranberry: "spritz", peach: "spritz", mint: "spritz",
+  ice_tea: "oolong_spark", green_tea: "oolong_spark", lychee: "spritz", yuzu: "spritz",
+  soursop: "spritz", osmanthus: "oolong_spark", plum_tea: "huangjiu", mango: "spritz",
+  coconut: "spritz", fig: "spritz", pear: "spritz", rooibos: "oolong_spark",
+  pet_nat_tea: "oolong_spark", guava: "spritz",
+};
+const art = id => `/static/${ART[id] || "whisky"}.webp`;
 const inApp = navigator.userAgent.includes("JiudaApp") || window.navigator.standalone === true;
 const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 document.body.classList.toggle("in-app", inApp);
