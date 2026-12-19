@@ -52,6 +52,14 @@ python3 app.py
 
 > **安全提示**：运行数据、SQLite 数据库与密钥保存在 `data/` 目录（已在 `.gitignore` 中忽略），请勿公开提交。
 
+### AI 推荐网关
+
+将 API 密钥保存到本地 `data/openai-next.key`，并将文件权限设为 `600`。服务会请求 `https://api.openai-next.com/v1/chat/completions`，模型为 `spark-x2.6`。密钥文件由部署环境单独提供。未配置该文件时，服务使用原有的 `DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL` 和 `DEEPSEEK_API_KEY`（或 `data/deepseek.key`）配置。
+
+### 回滚备份
+
+`backup/jiuda-20261219` 标记本次发布前的本地代码快照。可用 `git switch -c restore/jiuda-20261219 backup/jiuda-20261219` 在独立分支检出该版本。SQLite 数据库、证书和密钥由部署环境单独备份与恢复。
+
 ### 运行测试
 ```bash
 cd /home/ylf/jiuda
