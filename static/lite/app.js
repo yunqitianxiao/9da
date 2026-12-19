@@ -1,7 +1,6 @@
 /* 酒搭 · 清透切子杯（精简版）
-   页面：① 首页  ② 照一照  ③ 微醺结果  ④ 组局·附近  ⑤ 组局详情  ⑦ 我的  ⑧ 酒蒙子模式
-         ⑨ 邀请好友  ⑩ 好友落地页  + 登录
-   ⑥ 广场 暂为占位，后续按设计稿补齐。
+   页面：① 首页  ② 照一照  ③ 微醺结果  ④ 组局·附近  ⑤ 组局详情  ⑥ 广场
+         ⑦ 我的  ⑧ 酒蒙子模式  ⑨ 邀请好友  ⑩ 好友落地页  + 登录
    数据全部来自原后端接口（/api/state、/api/events、/api/action/*），不改后端。 */
 "use strict";
 
@@ -37,6 +36,7 @@ const ICON = {
   clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
   crown: '<path d="M4 8l4 4 4-6 4 6 4-4-2 10H6z"/>',
   plusCircle: '<circle cx="12" cy="12" r="8"/><path d="M12 8.5v7M8.5 12h7"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/>',
 };
 const icon = (name, size = 22, width = 1.8) =>
@@ -941,6 +941,129 @@ function landingView() {
     <p class="footnote landing-foot">仅限 18 岁以上用户 · 理性饮酒，酒后不开车</p>`;
 }
 
+/* ---------- ⑥ 广场 ----------
+   帖子来自后端 state.posts（标题 + 正文），发帖走 /api/action/post。
+   后端没有分类、作者名和点赞：
+   - 分类写在正文末尾的话题标签里（如「#漂亮饭」），原版前端看到的也是一段正常文字；
+   - 作者只认得出自己的帖子，其他人显示「搭友」；
+   - 不显示点赞数，改显示发布时间。
+   「本周微醺打卡」卡片来自这台手机上的照一照记录。 */
+const SQUARE_TABS = ["推荐", "漂亮饭", "酒文化", "打卡"];
+const POST_TAGS = SQUARE_TABS.slice(1);
+const POST_WASH = [
+  "linear-gradient(160deg,#F7DFA0,#FBF3E2)", "linear-gradient(160deg,#F9C9D2,#FBEDE6)",
+  "linear-gradient(160deg,#BFE6EA,#EEF7F6)", "linear-gradient(160deg,#F6E3B4,#FFF8EA)",
+];
+let squareTab = "推荐";
+let squareQuery = "";
+
+function parsePost(row) {
+  const raw = String(row.body?.detail || "");
+  const m = raw.match(/\s*#(漂亮饭|酒文化|打卡)\s*$/);
+  const mine = (state.mine || []).some(r => r.id === row.id);
+  return {
+    id: row.id, title: String(row.title || ""), detail: m ? raw.slice(0, m.index) : raw,
+    tag: m ? m[1] : "", created: row.created, mine, author: mine ? displayName() : "搭友",
+  };
+}
+function ago(seconds) {
+  if (!seconds) return "";
+  const diff = Date.now() / 1000 - seconds;
+  if (diff < 60) return "刚刚";
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+  const d = new Date(seconds * 1000);
+  return `${d.getMonth() + 1}.${d.getDate()}`;
+}
+
+function weekCheckinCard() {
+  const tops = weekBars().filter(b => b.top);
+  if (!tops.length) return null;
+  const okDays = tops.filter(b => b.top.lv <= 1).length;
+  return {
+    height: 120, html: `<a class="post glass" href="#mine">
+      <div class="post-hero" style="height:120px;background:${POST_WASH[2]}"><span class="display hero-t">本周<br>微醺打卡</span><b class="times">×${tops.length}</b></div>
+      <div class="post-body"><b>${okDays === tops.length ? `${tops.length} 次都停在了刚刚好，奖励自己一杯茶` : `照了 ${tops.length} 次，有 ${tops.length - okDays} 次喝多了点`}</b>
+      <span class="post-meta"><i class="face" style="background:${SWATCH[1]}"></i><span>${esc(displayName())} · 只有你能看到</span></span></div></a>`,
+  };
+}
+
+function postCard(p, i) {
+  const short = [...p.title].length <= 8;
+  const variant = i % 4;
+  const heights = [170, 120, 120, 150];
+  const h = heights[variant];
+  let hero;
+  if (variant === 0) {
+    hero = `<img src="${CUP}" alt="" aria-hidden="true" class="hero-cup"><span class="vt display hero-vt">${esc(p.tag || "搭友分享")}</span>`;
+  } else {
+    hero = `<span class="display hero-t">${short ? twoLines(p.title) : (p.tag ? esc(p.tag) : "搭友<br>说说")}</span>`;
+    if (variant === 2 && p.tag) hero += `<span class="hero-tag">${esc(p.tag)}</span>`;
+    if (variant === 3) hero += '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>';
+  }
+  const line = variant === 0 || !short ? p.title : (p.detail || p.title);
+  return {
+    height: h + 70, html: `<button type="button" class="post glass" data-post="${esc(p.id)}">
+      <div class="post-hero" style="height:${h}px;background:${POST_WASH[variant]}">${hero}</div>
+      <div class="post-body"><b>${esc(line)}</b>
+      <span class="post-meta"><i class="face" style="background:${SWATCH[(i + 1) % SWATCH.length]}"></i><span>${esc(p.author)}</span><small>${esc(ago(p.created))}</small></span></div></button>`,
+  };
+}
+
+function squareView() {
+  const q = squareQuery.trim().toLowerCase();
+  const posts = (state.posts || []).map(parsePost)
+    .filter(p => squareTab === "推荐" || p.tag === squareTab)
+    .filter(p => !q || (p.title + p.detail).toLowerCase().includes(q));
+  const cards = posts.map(postCard);
+  const checkin = (squareTab === "推荐" || squareTab === "打卡") && !q ? weekCheckinCard() : null;
+  if (checkin) cards.splice(Math.min(1, cards.length), 0, checkin);
+  const cols = [[], []], h = [0, 0];
+  cards.forEach(c => { const k = h[0] <= h[1] ? 0 : 1; cols[k].push(c.html); h[k] += c.height; });
+  return `
+    <header class="square-head"><h1 class="display">广场</h1>
+      <span><button type="button" class="round glass" data-new-post aria-label="发动态">${icon("plus", 20, 2)}</button>
+      <button type="button" class="round glass" data-search aria-label="搜索">${icon("search", 20, 2)}</button></span></header>
+    <div class="chips square-chips">${SQUARE_TABS.map(t => `<button type="button" data-square-tab="${t}" aria-pressed="${t === squareTab}">${t}</button>`).join("")}</div>
+    ${q ? `<button type="button" class="search-chip" data-clear-search>搜索：${esc(squareQuery)} <span aria-hidden="true">×</span></button>` : ""}
+    ${cards.length
+      ? `<div class="masonry"><div>${cols[0].join("")}</div><div>${cols[1].join("")}</div></div>`
+      : `<section class="soon"><h2 class="display">${q ? "没有找到相关动态" : squareTab === "推荐" ? "广场还很安静" : `还没有「${squareTab}」的动态`}</h2>
+          <p>${q ? "换个词试试。" : "分享一顿漂亮饭、一点酒知识，或者今晚的微醺打卡。"}</p>
+          <button type="button" class="primary jelly" data-new-post>发第一条动态</button></section>`}`;
+}
+
+function openPost(id) {
+  const row = (state.posts || []).find(r => r.id === id);
+  if (!row) { toast("这条动态已经不在了"); return; }
+  const p = parsePost(row);
+  openSheet(p.tag || "动态", `<article class="post-full">
+    <h3>${esc(p.title)}</h3>
+    <p class="post-meta"><i class="face" style="background:${SWATCH[1]}"></i><span>${esc(p.author)}</span><small>${esc(ago(p.created))}</small></p>
+    <p class="post-text">${esc(p.detail)}</p>
+  </article>`);
+}
+
+function openNewPost() {
+  openSheet("发动态", `<form data-form="post">
+    <label class="field">标题<input name="title" maxlength="60" placeholder="比如：玉林路这家串串配精酿" required></label>
+    <label class="field">想说的<textarea name="detail" maxlength="480" rows="5" placeholder="吃了什么、喝了什么、有什么新发现" required></textarea></label>
+    <div class="field">分类<div class="chips" style="margin:6px 0 0">${POST_TAGS.map((t, i) =>
+      `<label class="chip-radio"><input type="radio" name="tag" value="${t}"${i === 0 ? " checked" : ""}><span>${t}</span></label>`).join("")}
+      <label class="chip-radio"><input type="radio" name="tag" value=""><span>不分类</span></label></div></div>
+    <p class="muted" style="font-size:12px">发出后同城搭友都能看到，请不要发电话、住址等个人信息。</p>
+    <p class="form-error" role="alert"></p>
+    <button type="submit" class="primary jelly">发布</button>
+  </form>`);
+}
+
+function openSearch() {
+  openSheet("搜索广场", `<form data-form="search">
+    <label class="field">关键词<input name="q" maxlength="30" value="${esc(squareQuery)}" placeholder="比如：精酿、威士忌" autofocus></label>
+    <button type="submit" class="primary jelly">搜索</button>
+  </form>`);
+}
+
 /* ---------- 还没做的页面 ---------- */
 function soonView(title, text, extra = "") {
   return `<section class="soon">
@@ -956,7 +1079,7 @@ const views = {
   event: eventView,
   scan: scanView,
   result: resultView,
-  square: () => soonView("广场", "漂亮饭、酒文化、打卡，这一页正在按设计稿制作。"),
+  square: squareView,
   mine: mineView,
   guard: guardView,
   invite: inviteView,
@@ -1086,6 +1209,11 @@ document.addEventListener("click", async event => {
     if (target.matches("[data-edit-profile]")) { openProfile(); return; }
     if (target.matches("[data-edit-contact]")) { openContact(); return; }
     if (target.matches("[data-share-poster]")) { await sharePoster(); return; }
+    if (target.dataset.squareTab) { squareTab = target.dataset.squareTab; render(); return; }
+    if (target.dataset.post) { openPost(target.dataset.post); return; }
+    if (target.matches("[data-new-post]")) { openNewPost(); return; }
+    if (target.matches("[data-search]")) { openSearch(); return; }
+    if (target.matches("[data-clear-search]")) { squareQuery = ""; render(); return; }
     if (target.matches("[data-back]")) { if (history.length > 1) history.back(); else location.hash = "home"; return; }
     if (target.dataset.copy) { try { await navigator.clipboard.writeText(target.dataset.copy); toast("链接已复制"); } catch { toast("复制失败，请长按图片保存"); } return; }
     if (target.matches("[data-invite-rules]")) { openInviteRules(); return; }
@@ -1136,6 +1264,18 @@ document.addEventListener("submit", async event => {
       await reload();
       closeSheet();
       toast(res.message === "已保存。" ? "保存好啦" : res.message || "保存好啦");
+      render();
+    } else if (form.dataset.form === "post") {
+      const detail = data.detail.trim() + (data.tag ? " #" + data.tag : "");
+      await api("/api/action/post", { title: data.title, detail });
+      await reload();
+      closeSheet();
+      squareTab = data.tag || "推荐";
+      toast("发布成功");
+      render();
+    } else if (form.dataset.form === "search") {
+      squareQuery = (data.q || "").trim();
+      closeSheet();
       render();
     } else if (form.dataset.form === "guard-edit") {
       const prot = activeProtection();
