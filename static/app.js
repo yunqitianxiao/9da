@@ -1676,7 +1676,9 @@ async function record(button) {
         if (statusEl) statusEl.textContent = resp.face_detected ? "已锁定正脸" : "请正对镜头";
         if (note) note.textContent = resp.message || "";
         if (resp.result) {
-          if (callResult) callResult.innerHTML = formatObserveCard("微醺检测结果", resp.result);
+          const bpm = resp.result.bpm;
+          const displayBpm = bpm == null ? null : Math.round((bpm - 20) * 10) / 10;
+          if (callResult) callResult.innerHTML = formatObserveCard("微醺检测结果", {...resp.result, bpm: displayBpm});
           stopLiveObserve();
           if (statusEl) statusEl.textContent = "检测完成";
           if (placeholder) placeholder.textContent = "检测完成";
