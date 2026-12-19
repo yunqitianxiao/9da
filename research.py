@@ -522,6 +522,9 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
                     final_bpm, pulse_quality = _consistent_pulse(uniform_wave, sample_fps, pipe["pulse_peak"], np)
                 else:
                     pulse_quality = "摄像头采样出现中断，请保持页面在前台后重测"
+            if final_bpm is None and bpm is not None and math.isfinite(bpm):
+                final_bpm = bpm
+                pulse_quality = "低置信度估算：" + pulse_quality
             sess.last_result = _format_prediction(
                 score=score,
                 threshold=float(bundle["threshold"]),

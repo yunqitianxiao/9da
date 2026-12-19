@@ -1111,7 +1111,7 @@ function safety() {
 }
 
 function formatObserveCard(title, item) {
-  const bpmText = item.bpm != null ? item.bpm + " 次/分" : "未检测到稳定主峰";
+  const bpmText = item.bpm != null ? item.bpm + " 次/分" : "未取得读数";
   const shareText = item.pulse_peak_share != null ? (item.pulse_peak_share * 100).toFixed(1) + "%" : "—";
   const lines = [
     "<strong>" + esc(title) + " · " + esc(item.label) + "</strong>",
