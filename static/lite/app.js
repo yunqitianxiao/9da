@@ -1,5 +1,6 @@
 /* 酒搭 · 清透切子杯（精简版）
-   页面：① 首页  ② 照一照  ③ 微醺结果  ④ 组局·附近  ⑤ 组局详情  ⑦ 我的  ⑧ 酒蒙子模式  + 登录
+   页面：① 首页  ② 照一照  ③ 微醺结果  ④ 组局·附近  ⑤ 组局详情  ⑦ 我的  ⑧ 酒蒙子模式
+         ⑨ 邀请好友  ⑩ 好友落地页  + 登录
    ⑥ 广场 暂为占位，后续按设计稿补齐。
    数据全部来自原后端接口（/api/state、/api/events、/api/action/*），不改后端。 */
 "use strict";
@@ -350,7 +351,7 @@ function scanRunningPanel() {
   return `<div class="heart glass">
       <svg class="beat" width="22" height="22" viewBox="0 0 24 24" fill="#E9A54E" aria-hidden="true"><path d="M12 21s-8-5.2-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 5.8-8 11-8 11z"/></svg>
       <span class="bpm"><small id="scan-bpm-label">正在找你的心跳</small><span><b id="scan-bpm">--</b> <small>次/分</small></span></span>
-      <svg width="120" height="30" viewBox="0 0 120 30" aria-hidden="true"><path id="scan-wave" d="M0 15h120" fill="none" stroke="#E9A54E" stroke-width="2" stroke-linejoin="round"/></svg>
+      <svg width="156" height="44" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"><path id="scan-wave" d="M0 15h120" fill="none" stroke="#E9A54E" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>
     </div>
     <div class="progress-row"><span>扫描进度</span><span id="scan-pct">0%</span></div>
     <div class="progress" aria-hidden="true"><i id="scan-bar"></i></div>
@@ -474,10 +475,10 @@ async function startScan() {
    后端只给：score（0–1）、threshold、bpm、pulse_peak_share、drunk_like。
    四档刻度按 score 相对 threshold 换算，等后端给出正式分档后再替换。 */
 const LEVELS = [
-  { name: "清醒", tag: "清醒 · 很稳", color: "#9FD3DA", say: "状态很清醒，慢慢喝，记得配点吃的。" },
-  { name: "微醺", tag: "微醺 · 刚刚好", color: "#F2C46B", say: "再来一杯就停吧，中间记得喝杯水。今晚已经很开心啦。" },
-  { name: "上头", tag: "上头 · 该停啦", color: "#EBA0B0", say: "今晚就到这里吧，换成水或者茶，让朋友陪你回家。" },
-  { name: "过量", tag: "过量 · 别再喝", color: "#E8506E", say: "别再喝了。找个朋友陪着，打开宿醉保护，安全到家最重要。" },
+  { name: "清醒", tag: "清醒 · 很稳", color: "#9FD3DA", say: "状态很清醒，慢慢喝，记得配点吃的。", poster: "状态很清醒，<br>慢慢喝，配点吃的" },
+  { name: "微醺", tag: "微醺 · 刚刚好", color: "#F2C46B", say: "再来一杯就停吧，中间记得喝杯水。今晚已经很开心啦。", poster: "再来一杯就停吧，<br>今晚已经很开心啦" },
+  { name: "上头", tag: "上头 · 该停啦", color: "#EBA0B0", say: "今晚就到这里吧，换成水或者茶，让朋友陪你回家。", poster: "今晚就到这里吧，<br>换杯水，慢慢回家" },
+  { name: "过量", tag: "过量 · 别再喝", color: "#E8506E", say: "别再喝了。找个朋友陪着，打开宿醉保护，安全到家最重要。", poster: "别再喝啦，<br>安全到家最重要" },
 ];
 const DEMO_RESULT = { score: 0.42, threshold: 0.5, bpm: 92, pulse_peak_share: 0.62, drunk_like: false, demo: true, at: null };
 
@@ -508,7 +509,7 @@ function resultView(id) {
     <header class="topbar center">
       <a class="round glass" href="#scan" aria-label="返回">${icon("back", 20, 2)}</a>
       <span class="pill glass">微醺报告 · ${esc(time)}</span>
-      <button type="button" class="round glass" data-share-result aria-label="分享">${icon("share", 18, 2)}</button>
+      <a class="round glass" href="#invite" aria-label="分享给好友">${icon("share", 18, 2)}</a>
     </header>
     <section class="verdict">
       <div class="glass-cup">
@@ -542,18 +543,6 @@ function resultView(id) {
     <p class="footnote">状态估计仅供参考，不能用来判断能否开车</p>`;
 }
 
-async function shareResult() {
-  const result = readResult() || DEMO_RESULT;
-  const level = LEVELS[levelOf(result)];
-  const text = `我在酒搭照了一下：${level.tag}。今晚喝得刚刚好～`;
-  try {
-    if (navigator.share) { await navigator.share({ title: "酒搭微醺报告", text }); return; }
-    await navigator.clipboard.writeText(text);
-    toast("已复制，可以发给朋友");
-  } catch (error) {
-    if (error?.name !== "AbortError") toast("分享失败，可以截图发给朋友");
-  }
-}
 
 /* ---------- ⑦ 我的 ----------
    名片 / 信誉 / 酒品 / 紧急联系人 / 宿醉保护 都来自后端；
@@ -627,7 +616,7 @@ function mineView() {
       ${row(ICONS.person, "紧急联系人", `<span class="menu-val">${contact ? esc(contact.name) : "未设置"}</span>`, 'href="#" data-edit-contact')}
       ${row(ICONS.clock, "宿醉保护", `<span class="menu-val">${prot ? hhmm(prot.body.deadline) : "未开启"}</span>`, 'href="#guard"')}
       ${row(ICONS.crown, "会员中心", '<span class="price">¥28/月</span>', 'href="/#vip"')}
-      ${row(ICONS.plus, "邀请好友", "", 'href="#" data-invite')}
+      ${row(ICONS.plus, "邀请好友", "", 'href="#invite"')}
     </nav>`;
 }
 
@@ -667,17 +656,6 @@ function openSettings() {
   <button type="button" class="ghost glass jelly" style="width:100%;margin-top:14px" data-logout>退出登录</button>`);
 }
 
-async function shareInvite() {
-  const url = `${location.origin}/static/lite/index.html`;
-  const text = "来酒搭一起组局吧，喝到刚刚好～";
-  try {
-    if (navigator.share) { await navigator.share({ title: "酒搭邀请", text, url }); return; }
-    await navigator.clipboard.writeText(`${text} ${url}`);
-    toast("邀请链接已复制");
-  } catch (error) {
-    if (error?.name !== "AbortError") toast("复制失败，可以直接分享当前页面地址");
-  }
-}
 
 /* ---------- ⑧ 酒蒙子模式 ----------
    开启后整个精简版锁在这一页（其他页面暂停），点「我已安全到家」才退出。
@@ -798,6 +776,171 @@ async function guardSafe() {
   render();
 }
 
+/* ---------- ⑨ 邀请好友 / ⑩ 好友收到 · 落地页 ----------
+   海报上的二维码由 qr.js 在本地生成，指向落地页：
+   /static/lite/index.html?i=邀请码&n=昵称&s=微醺指数#landing
+   邀请码用后端给的 state.invite。后端目前不记录邀请关系、也不发奖励，
+   所以「邀请进度」先只展示规则，不显示人数。 */
+const INVITE_REWARDS = [["7 天", "会员免费用"], ["1 次", "报告深度解读"]];
+const INVITE_STEPS = [[1, "7 天会员"], [3, "1 个月"], [5, "限定皮肤"], [10, "年度会员"]];
+const LOCK_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+
+const scoreOf = result => Math.round((Number(result.score) || 0) * 100);
+function inviteLink() {
+  const result = readResult();
+  const url = new URL("/static/lite/index.html", state.share || location.origin);
+  if (state.invite) url.searchParams.set("i", state.invite);
+  url.searchParams.set("n", displayName().slice(0, 12));
+  if (result) url.searchParams.set("s", scoreOf(result));
+  url.hash = "landing";
+  return url.toString();
+}
+function posterDate(result) {
+  const d = new Date(result?.at || Date.now());
+  return `${d.getMonth() + 1}.${d.getDate()} · ${d.toTimeString().slice(0, 5)}`;
+}
+
+function posterCard(result) {
+  const level = result ? LEVELS[levelOf(result)] : null;
+  let qr = "";
+  try { qr = QR.svg(inviteLink(), { size: 52, quiet: 1, label: "邀请二维码" }); } catch { qr = ""; }
+  return `<div class="poster">
+      <div class="poster-head"><span><b class="display">酒搭</b><small>DEEPDRINK</small></span><small>${posterDate(result)}</small></div>
+      <img class="float poster-cup" src="${CUP}" alt="切子水晶杯">
+      <div class="poster-score">${result
+        ? `<small>今晚酒停在了</small><b>${scoreOf(result)}</b><span class="tag-gold">${level.tag}</span>`
+        : `<small>今晚还没照</small><b class="display none">一起照</b>`}</div>
+      <span class="vt display poster-vt">杯中照影</span>
+      <div class="poster-say"><b class="display">${result ? level.poster : "来酒搭照一照，<br>看看杯里的自己"}</b><small>状态估计仅供参考</small></div>
+      <div class="poster-qr">${qr}<span><b>扫码来「酒搭」照一照</b><small>扫码自动绑定邀请 · 新人得 7 天会员</small></span></div>
+    </div>`;
+}
+
+function inviteView() {
+  return `
+    <header class="topbar center"><button type="button" class="round glass" data-back aria-label="返回">${icon("back", 20, 2)}</button><span class="pill glass">邀请好友</span><button type="button" class="round text-btn" data-invite-rules>规则</button></header>
+    <section class="invite-head"><h1 class="display">邀好友 · 一起微醺</h1><p>好友扫码完成首次照一照，你们各得 7 天会员</p></section>
+    ${posterCard(readResult())}
+    <div class="both glass"><span class="display">你们<br>各得</span>${INVITE_REWARDS.map(([a, b], i) => `<span class="${i ? "plain" : "gold"}"><b>${a}</b><small>${b}</small></span>`).join("")}</div>
+    <div class="ladder glass">
+      <div class="ladder-head"><b>邀请奖励</b><span>邀请记录上线后在这里显示进度</span></div>
+      <div class="steps"><i aria-hidden="true"></i>${INVITE_STEPS.map(([n, label]) => `<span><em>${n}</em><small>${label}</small></span>`).join("")}</div>
+    </div>
+    <button type="button" class="primary jelly big-cta invite-cta" data-share-poster>分享海报给好友<span class="gold-btn" aria-hidden="true">${icon("next", 15, 2.6)}</span></button>
+    <p class="footnote" style="margin-top:10px">仅限 18 岁以上 · 理性饮酒，酒后不开车</p>`;
+}
+
+function openInviteRules() {
+  openSheet("邀请规则", `<ol class="rules">
+    <li>好友通过你的海报二维码或链接注册，并完成第一次照一照，算邀请成功。</li>
+    <li>每邀请成功 1 位，你和好友各得 7 天会员、1 次微醺报告深度解读。</li>
+    <li>累计邀请 1 / 3 / 5 / 10 人，分别解锁 7 天会员、1 个月会员、限定皮肤、年度会员。</li>
+    <li>仅限 18 岁以上用户参与。理性饮酒，酒后不开车。</li>
+  </ol>
+  <p class="muted" style="font-size:12px;margin-top:12px">邀请奖励还在开发中，记录和发放以正式上线为准。</p>`);
+}
+
+/* 把海报画成图片：能分享图片就直接分享，不能就弹出图片让用户长按保存 */
+function loadImage(src) {
+  return new Promise((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = reject; img.src = src; });
+}
+function roundRect(g, x, y, w, h, r) {
+  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+async function drawPoster() {
+  const result = readResult();
+  const level = result ? LEVELS[levelOf(result)] : null;
+  const S = 3, W = 310, H = 372;
+  const c = document.createElement("canvas");
+  c.width = W * S; c.height = H * S;
+  const g = c.getContext("2d");
+  g.scale(S, S);
+  try { await document.fonts.load('20px "Jiuda KuaiLe"'); } catch { /* 用系统字体兜底 */ }
+  const display = size => `${size}px "Jiuda KuaiLe", "PingFang SC", sans-serif`;
+  const sans = (size, weight = 400) => `${weight} ${size}px "PingFang SC", "Noto Sans SC", sans-serif`;
+  g.fillStyle = "#FFFDF8"; roundRect(g, 0, 0, W, H, 26); g.fill();
+  g.fillStyle = "#231F1C"; g.font = display(19); g.textBaseline = "alphabetic"; g.fillText("酒搭", 16, 34);
+  g.fillStyle = "#5E554D"; g.font = sans(9); g.fillText("DEEPDRINK", 58, 34);
+  g.textAlign = "right"; g.font = sans(10); g.fillText(posterDate(result), W - 16, 33);
+  try { g.drawImage(await loadImage(CUP), 2, 44, 160, 155); } catch { /* 图片失败就不画杯子 */ }
+  g.textAlign = "right";
+  if (result) {
+    g.fillStyle = "#5E554D"; g.font = sans(11); g.fillText("今晚酒停在了", W - 16, 66);
+    g.fillStyle = "#231F1C"; g.font = sans(52, 900); g.fillText(String(scoreOf(result)), W - 16, 118);
+    g.font = sans(11, 700);
+    const tw = g.measureText(level.tag).width + 18;
+    const grad = g.createLinearGradient(W - 16 - tw, 0, W - 16, 0);
+    grad.addColorStop(0, "#FBE3A4"); grad.addColorStop(1, "#E9A54E");
+    g.fillStyle = grad; roundRect(g, W - 16 - tw, 126, tw, 20, 10); g.fill();
+    g.fillStyle = "#231F1C"; g.textAlign = "center"; g.fillText(level.tag, W - 16 - tw / 2, 140);
+  } else {
+    g.fillStyle = "#5E554D"; g.font = sans(11); g.fillText("今晚还没照", W - 16, 66);
+    g.fillStyle = "#231F1C"; g.font = display(30); g.fillText("一起照", W - 16, 104);
+  }
+  g.textAlign = "center"; g.fillStyle = "#231F1C"; g.font = display(14);
+  [..."杯中照影"].forEach((ch, i) => g.fillText(ch, W - 27, 176 + i * 17));
+  g.textAlign = "left"; g.font = display(18);
+  (result ? level.poster : "来酒搭照一照，<br>看看杯里的自己").split("<br>").forEach((line, i) => g.fillText(line, 16, 228 + i * 24));
+  g.fillStyle = "#5E554D"; g.font = sans(10); g.fillText("状态估计仅供参考", 16, 270);
+  g.fillStyle = "rgba(255,255,255,.85)"; roundRect(g, 12, H - 80, W - 24, 68, 16); g.fill();
+  g.strokeStyle = "rgba(35,31,28,.06)"; g.lineWidth = 1; g.stroke();
+  const grid = QR.encode(inviteLink()), n = grid.length, box = 52, cell = box / (n + 2);
+  g.fillStyle = "#fff"; g.fillRect(20, H - 72, box, box);
+  g.fillStyle = "#231F1C";
+  grid.forEach((row, y) => row.forEach((on, x) => { if (on) g.fillRect(20 + (x + 1) * cell, H - 72 + (y + 1) * cell, cell + 0.05, cell + 0.05); }));
+  g.font = sans(12, 700); g.fillText("扫码来「酒搭」照一照", 84, H - 50);
+  g.fillStyle = "#5E554D"; g.font = sans(10); g.fillText("扫码自动绑定邀请 · 新人得 7 天会员", 84, H - 32);
+  return c;
+}
+
+async function sharePoster() {
+  let canvas;
+  try { canvas = await drawPoster(); } catch { toast("海报生成失败，可以截图分享"); return; }
+  const link = inviteLink();
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+  const file = blob && new File([blob], "jiuda-invite.png", { type: "image/png" });
+  try {
+    if (file && navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: "酒搭邀请", text: "来酒搭照一照，看看杯里的自己" });
+      return;
+    }
+  } catch (error) {
+    if (error?.name === "AbortError") return;
+  }
+  openSheet("分享海报", `<img class="poster-img" src="${canvas.toDataURL("image/png")}" alt="邀请海报">
+    <p class="muted" style="font-size:12px;text-align:center;margin:10px 0 14px">手机上长按图片保存，电脑上右键另存为</p>
+    <button type="button" class="ghost glass jelly" style="width:100%" data-copy="${esc(link)}">复制邀请链接</button>`);
+}
+
+function landingView() {
+  const q = new URLSearchParams(location.search);
+  const code = q.get("i") || "";
+  const name = (q.get("n") || "好友").slice(0, 12);
+  const score = /^\d{1,3}$/.test(q.get("s") || "") ? q.get("s") : null;
+  if (/^[A-Za-z0-9_-]{1,50}$/.test(code)) { try { localStorage.setItem("jiuda_lite_invited_by", code); } catch { /* 忽略 */ } }
+  const android = /Android/i.test(navigator.userAgent);
+  const cta = android ? ["/download/jiuda.apk", "下载酒搭 · 领取新人礼"] : ["#home", "注册酒搭 · 领取新人礼"];
+  return `
+    <div class="landing-url glass">${LOCK_ICON}${esc(location.host)}${code ? "/i/" + esc(code.slice(0, 6).toUpperCase()) : ""}</div>
+    <section class="landing-from">
+      <span class="me-avatar sm" aria-hidden="true">${esc(name.slice(0, 1))}</span>
+      <span><b>${esc(name)}</b> 邀请你<br><small>${score ? `今晚 TA 的微醺指数是 ${score}` : "一起来照照杯里的自己"}</small></span>
+    </section>
+    <section class="landing-hero">
+      <h1 class="display">来<br>酒搭<br>照一照</h1>
+      <span class="vt">看看杯里的自己</span>
+      <img class="float" src="${CUP}" alt="" aria-hidden="true">
+    </section>
+    <div class="gift glass">
+      <b>新人礼 · 已自动关联${esc(name)}的邀请</b>
+      <div>${INVITE_REWARDS.map(([a, b], i) => `<span class="${i ? "plain" : "gold"}"><em>${a}</em><small>${i ? "微醺报告深度解读" : b}</small></span>`).join("")}</div>
+    </div>
+    <a class="primary jelly big-cta" href="${cta[0]}">${cta[1]}<span class="gold-btn" aria-hidden="true">${icon("next", 15, 2.6)}</span></a>
+    <p class="landing-login">已有账号？<a href="#home">打开酒搭</a></p>
+    <p class="footnote landing-foot">仅限 18 岁以上用户 · 理性饮酒，酒后不开车</p>`;
+}
+
 /* ---------- 还没做的页面 ---------- */
 function soonView(title, text, extra = "") {
   return `<section class="soon">
@@ -816,6 +959,8 @@ const views = {
   square: () => soonView("广场", "漂亮饭、酒文化、打卡，这一页正在按设计稿制作。"),
   mine: mineView,
   guard: guardView,
+  invite: inviteView,
+  landing: landingView,
 };
 const TABS = [["home", "首页", "home"], ["events", "组局", "group"], ["scan", "", "scan"], ["square", "广场", "square"], ["mine", "我的", "me"]];
 
@@ -830,12 +975,19 @@ let renderToken = 0;
 async function render() {
   const token = ++renderToken;
   if (!state) return;
+  let [page, id] = (location.hash.slice(1) || "home").split("/");
+  if (page === "landing") {           // 落地页给还没注册的好友看，不需要登录
+    stopScan();
+    tabbar.hidden = true;
+    app.innerHTML = landingView();
+    window.scrollTo(0, 0);
+    return;
+  }
   if (!state.user) {
     tabbar.hidden = true;
     app.innerHTML = authView();
     return;
   }
-  let [page, id] = (location.hash.slice(1) || "home").split("/");
   if (!Object.hasOwn(views, page)) page = "home";
   if (guardOn() && page !== "guard") {
     page = "guard";
@@ -846,7 +998,7 @@ async function render() {
   const html = await views[page](id && decodeURIComponent(id));
   if (token !== renderToken) return;
   app.innerHTML = html;
-  tabbar.hidden = ["event", "scan", "result", "guard"].includes(page);
+  tabbar.hidden = ["event", "scan", "result", "guard", "invite"].includes(page);
   if (page === "guard") { tickGuard(); guardTimer = setInterval(tickGuard, 1000); }
   renderTabbar(page);
   window.scrollTo(0, 0);
@@ -933,7 +1085,10 @@ document.addEventListener("click", async event => {
     if (target.matches("[data-settings]")) { openSettings(); return; }
     if (target.matches("[data-edit-profile]")) { openProfile(); return; }
     if (target.matches("[data-edit-contact]")) { openContact(); return; }
-    if (target.matches("[data-invite]")) { await shareInvite(); return; }
+    if (target.matches("[data-share-poster]")) { await sharePoster(); return; }
+    if (target.matches("[data-back]")) { if (history.length > 1) history.back(); else location.hash = "home"; return; }
+    if (target.dataset.copy) { try { await navigator.clipboard.writeText(target.dataset.copy); toast("链接已复制"); } catch { toast("复制失败，请长按图片保存"); } return; }
+    if (target.matches("[data-invite-rules]")) { openInviteRules(); return; }
     if (target.matches("[data-guard-start]")) { await guardStart(); return; }
     if (target.matches("[data-guard-edit]")) { openGuardEdit(); return; }
     if (target.matches("[data-guard-safe]")) { await guardSafe(); return; }
@@ -944,7 +1099,6 @@ document.addEventListener("click", async event => {
     else if (target.matches("[data-create]")) openCreate();
     else if (target.matches("[data-scan-start]")) await startScan();
     else if (target.matches("[data-scan-stop]")) { stopScan(); render(); }
-    else if (target.matches("[data-share-result]")) await shareResult();
     else if (target.dataset.join) await joinEvent(target.dataset.join);
     else if (target.dataset.share) await shareEvent(target.dataset.share);
     else if (target.dataset.authMode) { authMode = target.dataset.authMode; render(); }
