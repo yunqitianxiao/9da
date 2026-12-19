@@ -316,6 +316,30 @@ def _consistent_pulse(wave, fps, pulse_peak, np):
     return float(np.median(bpm_values)), "心率信号稳定"
 
 
+def _face_color_pulse(images, times, pulse_peak, np):
+    """Estimate a fallback pulse from measured RGB changes in facial regions."""
+    duration = times[-1] - times[0]
+    if duration < 3 or (len(times) - 1) / duration < 7:
+        return None, 0.0
+    fps = (len(times) - 1) / duration
+    grid = np.linspace(times[0], times[-1], len(times))
+    regions = (images[:, 5:13, 11:25], images[:, 18:25, 7:15], images[:, 18:25, 21:29])
+    best = (None, 0.0)
+    for region in regions:
+        colors = region.mean(axis=(1, 2), dtype=np.float64)
+        baseline = colors.mean(axis=0)
+        if np.any(baseline <= 1e-5):
+            continue
+        red, green, blue = (colors / baseline).T
+        wave = green - 0.5 * (red + blue)
+        if not np.isfinite(wave).all() or np.ptp(wave) <= 1e-6:
+            continue
+        bpm, share = pulse_peak(np.interp(grid, times, wave), fps)
+        if bpm is not None and math.isfinite(bpm) and share > best[1]:
+            best = bpm, share
+    return best
+
+
 _SHARED_WINDOW = None
 _STREAM_TTL = 90.0
 
@@ -518,11 +542,18 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
             if final_bpm is None and bpm is not None and math.isfinite(bpm):
                 final_bpm = bpm
                 pulse_quality = "低置信度估算：" + pulse_quality
+            final_share = share
+            if final_bpm is None:
+                final_bpm, final_share = _face_color_pulse(
+                    images, np.asarray(sess.capture_times, dtype=np.float64), pipe["pulse_peak"], np,
+                )
+                if final_bpm is not None:
+                    pulse_quality = "低置信度估算：使用面部颜色变化计算"
             sess.last_result = _format_prediction(
                 score=score,
                 threshold=float(bundle["threshold"]),
                 bpm=final_bpm,
-                peak_share=share,
+                peak_share=final_share,
                 features=feats,
                 model_name=f"Camera {bundle['name']}",
                 mode="实时流式 rPPG + RGB + GBDT",
