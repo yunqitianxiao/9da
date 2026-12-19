@@ -291,26 +291,29 @@ _TRACK_SECONDS = 15
 
 
 def _consistent_pulse(wave, fps, pulse_peak, np):
-    """Require agreement across the full window and two overlapping subwindows."""
+    """Require support for the full-window peak and reject reliable disagreement."""
     from scipy import signal
 
     subwindow = round(8 * fps)
-    if len(wave) / fps < 10 or not 0 < subwindow < len(wave):
+    if fps < 8 or len(wave) / fps < 10 or not 0 < subwindow < len(wave):
         return None
     estimates = []
     for samples in (wave, wave[:subwindow], wave[-subwindow:]):
         bpm, share = pulse_peak(samples, fps)
         if bpm is None or not math.isfinite(bpm) or share < 0.45:
-            return None
+            estimates.append(None)
+            continue
         freq, power = signal.periodogram(signal.detrend(samples), fs=fps, window="hann", nfft=len(samples) * 8)
         band = (freq >= 0.75) & (freq <= 3.0)
         alternative = power[band & (np.abs(freq - bpm / 60) >= 0.25)]
         if alternative.size and alternative.max() >= 0.5 * power[band].max():
-            return None
+            estimates.append(None)
+            continue
         estimates.append(bpm)
-    if max(estimates) - min(estimates) > 5.0:
+    reliable = [bpm for bpm in estimates if bpm is not None]
+    if estimates[0] is None or len(reliable) < 2 or max(reliable) - min(reliable) > 5.0:
         return None
-    return float(np.median(estimates))
+    return float(np.median(reliable))
 
 
 _SHARED_WINDOW = None
@@ -505,9 +508,11 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
             bundle = pipe["camera_bundle"]
             _, score = pipe["tree_predict"](bundle, feats)
             final_bpm = None
-            if face_detected and uniform_wave is not None and np.max(np.diff(times)) <= 0.35:
-                final_bpm = _consistent_pulse(uniform_wave, sample_fps, pipe["pulse_peak"], np)
-            pulse_quality = "心率信号稳定" if final_bpm is not None else "心率信号不稳定"
+            if uniform_wave is not None:
+                gaps = np.diff(times)
+                if gaps.max() <= 0.7 and np.maximum(gaps - 0.2, 0).sum() <= 0.7:
+                    final_bpm = _consistent_pulse(uniform_wave, sample_fps, pipe["pulse_peak"], np)
+            pulse_quality = "心率信号稳定" if final_bpm is not None else "未取得稳定心率，可在光线均匀处保持头部稳定后重测"
             sess.last_result = _format_prediction(
                 score=score,
                 threshold=float(bundle["threshold"]),
@@ -523,8 +528,6 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
 
         bpm_valid = bpm is not None and math.isfinite(bpm)
         pulse_ok = face_detected and bpm_valid and share >= 0.45
-        if face_detected and not pulse_ok and sess.tracked_seconds >= 5:
-            status_msg = "脉搏信号偏弱，请保持正脸稳定并改善光线。"
         return {
             "session_id": session_id,
             "face_detected": face_detected,
