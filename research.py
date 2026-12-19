@@ -319,6 +319,19 @@ def _consistent_pulse(wave, fps, pulse_peak, np):
     return float(np.median(bpm_values)), "心率信号稳定"
 
 
+def _face_color_waves(images, np):
+    regions = (images[:, 5:13, 11:25], images[:, 18:25, 7:15], images[:, 18:25, 21:29])
+    for index, region in enumerate(regions):
+        colors = region.mean(axis=(1, 2), dtype=np.float64)
+        baseline = colors.mean(axis=0)
+        if np.any(baseline <= 1e-5):
+            continue
+        red, green, blue = (colors / baseline).T
+        wave = green - 0.5 * (red + blue)
+        if np.isfinite(wave).all() and np.ptp(wave) > 1e-6:
+            yield index, wave
+
+
 def _face_color_pulse(images, times, pulse_peak, np):
     """Estimate a fallback pulse from measured RGB changes in facial regions."""
     if len(times) < 2:
@@ -328,20 +341,49 @@ def _face_color_pulse(images, times, pulse_peak, np):
         return None, 0.0
     fps = (len(times) - 1) / duration
     grid = np.linspace(times[0], times[-1], len(times))
-    regions = (images[:, 5:13, 11:25], images[:, 18:25, 7:15], images[:, 18:25, 21:29])
     best = (None, 0.0)
-    for region in regions:
-        colors = region.mean(axis=(1, 2), dtype=np.float64)
-        baseline = colors.mean(axis=0)
-        if np.any(baseline <= 1e-5):
-            continue
-        red, green, blue = (colors / baseline).T
-        wave = green - 0.5 * (red + blue)
-        if not np.isfinite(wave).all() or np.ptp(wave) <= 1e-6:
-            continue
+    for _, wave in _face_color_waves(images, np):
         bpm, share = pulse_peak(np.interp(grid, times, wave), fps)
         if bpm is not None and math.isfinite(bpm) and share > best[1]:
             best = bpm, share
+    return best
+
+
+def _fragmented_face_pulse(images, times, runs, np):
+    """Combine the spectra of separate recordings without joining their waveforms."""
+    from scipy import signal
+
+    band = np.arange(0.75, 3.001, 0.025)
+    regions = [[], [], []]
+    for run in runs:
+        if len(run) < 15:
+            continue
+        stamps = times[run]
+        duration = stamps[-1] - stamps[0]
+        if duration < 1.8 or (len(run) - 1) / duration < 7:
+            continue
+        fps = (len(run) - 1) / duration
+        grid = np.linspace(stamps[0], stamps[-1], len(run))
+        for index, wave in _face_color_waves(images[run], np):
+            uniform = np.interp(grid, stamps, wave)
+            freq, power = signal.periodogram(signal.detrend(uniform), fs=fps, window="hann", nfft=max(256, len(run) * 8))
+            spectrum = np.interp(band, freq, power)
+            total = spectrum.sum()
+            if total > 1e-14:
+                regions[index].append((duration, spectrum / total))
+
+    best = (None, 0.0)
+    for windows in regions:
+        if len(windows) < 2 or sum(duration for duration, _ in windows) < 4:
+            continue
+        spectrum = sum(duration * peak for duration, peak in windows)
+        index = int(np.argmax(spectrum))
+        # Short windows have broad peaks. Require support in at least two recordings.
+        matches = sum(abs(band[int(np.argmax(peak))] - band[index]) <= 0.15 for _, peak in windows)
+        near = np.abs(band - band[index]) <= 0.12
+        share = float(spectrum[near].sum() / spectrum.sum())
+        if matches >= 2 and share > max(best[1], 0.20):
+            best = float(60 * band[index]), share
     return best
 
 
@@ -582,6 +624,10 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
                         final_bpm, final_share = candidate, candidate_share
                 if final_bpm is not None:
                     pulse_quality = "低置信度估算：使用面部颜色变化计算"
+                else:
+                    final_bpm, final_share = _fragmented_face_pulse(images, all_times, runs, np)
+                    if final_bpm is not None:
+                        pulse_quality = "低置信度估算：多个短采样片段支持同一心率"
             sess.last_result = _format_prediction(
                 score=score,
                 threshold=float(bundle["threshold"]),
