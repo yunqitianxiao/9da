@@ -103,13 +103,6 @@ def load_dataset_index():
     }
 
 
-RPPG_BPM_OFFSET = 20.0
-
-
-def _adjust_rppg_bpm(bpm):
-    return float(bpm) + RPPG_BPM_OFFSET if bpm is not None and math.isfinite(bpm) else None
-
-
 def _format_prediction(score, threshold, bpm, peak_share, features, model_name, mode, pulse_quality):
     threshold = max(float(threshold), MIN_DRUNK_SCORE)
     drunk_like = bool(score >= threshold)
@@ -234,7 +227,7 @@ def classify(path, pulse_enabled=None, source_hint=None):
     result = _format_prediction(
         score=score,
         threshold=float(bundle["threshold"]),
-        bpm=_adjust_rppg_bpm(bpm) if pulse_ok else None,
+        bpm=bpm if pulse_ok else None,
         peak_share=peak_share,
         features=best_features,
         model_name=f"Camera {bundle['name']}",
@@ -528,7 +521,7 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
             sess.last_result = _format_prediction(
                 score=score,
                 threshold=float(bundle["threshold"]),
-                bpm=_adjust_rppg_bpm(final_bpm),
+                bpm=final_bpm,
                 peak_share=share,
                 features=feats,
                 model_name=f"Camera {bundle['name']}",
