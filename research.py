@@ -281,6 +281,7 @@ _STREAM_LOCK = Lock()
 _STREAM_SESSIONS = {}
 _MODEL_LOCK = Lock()
 _TRACK_SECONDS = 15
+_PULSE_RETRY_SECONDS = 8
 
 
 def _consistent_pulse(wave, fps, pulse_peak, np):
@@ -374,6 +375,7 @@ class _StreamSession:
         self.miss_count = 0
         self.frames_since_infer = 0
         self.last_result = None
+        self.pulse_retry_until = None
         self.best_pulse = (None, 0.0)
         self.tracked_seconds = 0.0
         self.shift_count = 0
@@ -589,9 +591,17 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
             )
             sess.frames_since_infer = 0
             status_msg = "检测完成"
+            if final_bpm is None and sess.pulse_retry_until is None:
+                sess.pulse_retry_until = time.monotonic() + _PULSE_RETRY_SECONDS
 
         bpm_valid = bpm is not None and math.isfinite(bpm)
         pulse_ok = face_detected and bpm_valid and share >= 0.45
+        result = sess.last_result
+        progress = min(100, int(sess.tracked_seconds / _TRACK_SECONDS * 100))
+        if result is not None and result["bpm"] is None and time.monotonic() < sess.pulse_retry_until:
+            result = None
+            progress = min(99, progress)
+            status_msg = "正在补采心率，请保持正对镜头"
         return {
             "session_id": session_id,
             "face_detected": face_detected,
@@ -601,11 +611,11 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
             "face_box": norm_box,
             "frames": n_frames,
             "target_frames": target_frames,
-            "progress": min(100, int(sess.tracked_seconds / _TRACK_SECONDS * 100)),
+            "progress": progress,
             "live_bpm": None,
             "pulse_stable": pulse_ok,
             "pulse_peak_share": round(float(share), 4) if share is not None and math.isfinite(share) else None,
             "wave_tail": [],
             "message": status_msg,
-            "result": sess.last_result,
+            "result": result,
         }
