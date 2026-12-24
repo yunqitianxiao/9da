@@ -312,7 +312,7 @@ def _consistent_pulse(wave, fps, pulse_peak, np):
         estimates.append((bpm, share))
     reliable = [estimate for estimate in estimates if estimate is not None]
     bpm_values = [bpm for bpm, _ in reliable]
-    if len(reliable) < 2 or max(bpm_values) - min(bpm_values) > 5.0:
+    if len(reliable) < 2 or max(bpm_values) - min(bpm_values) > 7.0:
         return None, "前后片段的心率未能相互确认，请保持头部稳定后重测"
     if len(reliable) == 2 and max(share for _, share in reliable) < 0.45:
         return None, "支持同一心率的有效片段不足，可改善光线后重测"
@@ -421,6 +421,8 @@ class _StreamSession:
         self.last_result = None
         self.pulse_retry_until = None
         self.best_pulse = (None, 0.0)
+        self.bpm_history = []
+        self.smoothed_bpm = None
         self.tracked_seconds = 0.0
         self.shift_count = 0
 
@@ -580,8 +582,23 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
                     uniform_wave = np.interp(grid, times, wave_arr)
                     sample_fps = (len(times) - 1) / duration
                     bpm, share = pipe["pulse_peak"](uniform_wave, sample_fps)
-                    if bpm is not None and math.isfinite(bpm) and share > sess.best_pulse[1]:
-                        sess.best_pulse = (bpm, share)
+                    if bpm is not None and math.isfinite(bpm) and share >= 0.30:
+                        if sess.bpm_history:
+                            ref_bpm = float(np.median([b for b, _ in sess.bpm_history]))
+                            # Reject sudden 0.5x/2x harmonic spikes unless strongly supported
+                            if abs(bpm - ref_bpm) > 25.0 and share < 0.60:
+                                bpm = None
+                        if bpm is not None:
+                            sess.bpm_history.append((float(bpm), float(share)))
+                            sess.bpm_history = sess.bpm_history[-12:]
+                            med_bpm = float(np.median([b for b, _ in sess.bpm_history]))
+                            if sess.smoothed_bpm is None:
+                                sess.smoothed_bpm = med_bpm
+                            else:
+                                delta = max(-3.0, min(3.0, med_bpm - sess.smoothed_bpm))
+                                sess.smoothed_bpm = round(sess.smoothed_bpm + 0.5 * delta, 1)
+                            if share > sess.best_pulse[1]:
+                                sess.best_pulse = (sess.smoothed_bpm, share)
 
         enough_samples = n_frames >= _MIN_TRACK_FRAMES and sess.tracked_seconds >= _TRACK_SECONDS
         if enough_samples and (sess.last_result is None or sess.frames_since_infer >= 30):
@@ -610,6 +627,14 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
                 else:
                     pulse_quality = "摄像头采样出现中断，请保持页面在前台后重测"
             final_share = share
+            if final_bpm is None and len(sess.bpm_history) >= 3:
+                hist_vals = [b for b, _ in sess.bpm_history]
+                med = float(np.median(hist_vals))
+                inliers = [b for b in hist_vals if abs(b - med) <= 10.0]
+                if len(inliers) >= 2:
+                    final_bpm = float(np.median(inliers))
+                    final_share = float(np.median([s for b, s in sess.bpm_history if abs(b - med) <= 10.0]))
+                    pulse_quality = "低置信度估算：多窗口平滑心率"
             if final_bpm is None:
                 final_bpm, final_share = sess.best_pulse
                 if final_bpm is not None:
@@ -628,6 +653,10 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
                     final_bpm, final_share = _fragmented_face_pulse(images, all_times, runs, np)
                     if final_bpm is not None:
                         pulse_quality = "低置信度估算：多个短采样片段支持同一心率"
+            if final_bpm is not None and sess.last_result and sess.last_result.get("bpm") is not None:
+                prev_bpm = float(sess.last_result["bpm"])
+                if abs(final_bpm - prev_bpm) <= 15.0:
+                    final_bpm = 0.65 * prev_bpm + 0.35 * final_bpm
             sess.last_result = _format_prediction(
                 score=score,
                 threshold=float(bundle["threshold"]),
@@ -661,7 +690,7 @@ def push_stream_frames(session_id, frame_bytes_list, capture_times=()):
             "frames": n_frames,
             "target_frames": _MIN_TRACK_FRAMES,
             "progress": progress,
-            "live_bpm": None,
+            "live_bpm": round(sess.smoothed_bpm, 1) if (face_detected and sess.smoothed_bpm is not None and len(sess.bpm_history) >= 2) else None,
             "pulse_stable": pulse_ok,
             "pulse_peak_share": round(float(share), 4) if share is not None and math.isfinite(share) else None,
             "wave_tail": [],

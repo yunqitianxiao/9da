@@ -75,6 +75,7 @@ function syncCityLabel() {
 syncCityLabel();
 
 function setCity(next) {
+  window.jiudaManualCity();
   const clean = String(next || "").trim().replace(/[·\s]+/g, "").slice(0, 16);
   if (!clean) { toast("请输入城市名称。"); return; }
   currentCity = clean;
@@ -109,7 +110,7 @@ function toast(text) {
 }
 
 async function api(path, body, type = "json") {
-  const response = await fetch(path, body === undefined ? {} : {
+  const response = await fetch(path, body === undefined ? {cache: "no-store", signal: AbortSignal.timeout?.(15000)} : {
     method: "POST", ...(type === "json" ? {headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {body})
   });
   const result = await response.json().catch(() => ({}));
@@ -121,7 +122,34 @@ async function api(path, body, type = "json") {
   return result;
 }
 
-async function reload() { state = await api("/api/state"); }
+async function reload() {
+  state = await api("/api/state");
+}
+window.applyDeviceCity = (name, point) => {
+  if (point) {
+    lbsPosition = {lat: point.latitude, lng: point.longitude, accuracy: point.accuracy};
+    if (!name) {
+      let best = 0.5;
+      for (const [label, lat, lon] of CITY_COORDS) {
+        const dist = Math.hypot(point.latitude - lat, point.longitude - lon);
+        if (dist < best) { best = dist; name = label; }
+      }
+    }
+  }
+  if (name && !point) lbsPosition = null;
+  if (name && currentCity !== name) {
+    currentCity = cityScope = name;
+    localStorage.setItem("jiuda_city", name);
+    syncCityLabel();
+    pendingStateRender = true;
+  }
+  if (route === "map") pendingStateRender = true;
+  paintState();
+};
+window.jiudaLocationResult = (name, error, point) => {
+  if (error && !point) toast(error);
+  else window.jiudaAutoCity(name, point);
+};
 function go(next) { if (location.hash === "#" + next) render(); else location.hash = next; }
 function form(name, fields, label = "保存") { return '<form data-form="' + name + '">' + fields + '<button class="btn" type="submit">' + esc(label) + '</button><div class="result" role="status"></div></form>'; }
 const input = (label, name, extras = "", value = "") => '<label class="field">' + esc(label) + '<input name="' + name + '" value="' + esc(value) + '" ' + extras + ' required></label>';
@@ -142,6 +170,10 @@ function openCityPicker() {
 }
 
 function locateByDevice(button) {
+  if (navigator.userAgent.includes("JiudaApp")) {
+    location.assign("/__jiuda_android_location");
+    return;
+  }
   if (!navigator.geolocation) {
     toast("当前环境不支持定位，请直接选择或输入城市。");
     return;
@@ -217,8 +249,8 @@ function cityEvents(targetCity) {
 }
 
 function cityPeople(targetCity) {
-  if (targetCity === "全部城市") return state.people;
-  return state.people.filter(p => belongsToCity(p.city || p.area, targetCity));
+  if (!targetCity || targetCity === "全部城市") return state.people;
+  return state.people.filter(p => p.area === "同城" || belongsToCity(p.city || p.area, targetCity));
 }
 
 function home() {
@@ -350,6 +382,9 @@ async function loadEventMessages(id) {
     const res = await api("/api/events/" + encodeURIComponent(id) + "/messages");
     if ($("#event-chat-list") !== box) return;
     const list = res.messages || [];
+    const latest = list.at(-1)?.id || "";
+    if (box.dataset.latest === latest) return;
+    box.dataset.latest = latest;
     box.innerHTML = list.length
       ? list.map(m => `<div class="chat-msg ${m.is_self ? "self" : ""}"><span class="avatar">${esc(m.initial)}</span><div><strong>${esc(m.sender)}</strong><p>${esc(m.text)}</p></div></div>`).join("")
       : '<p class="muted">还没有人发言，发一条集合提醒或打个招呼吧。</p>';
@@ -885,6 +920,10 @@ function distanceKm(a, b) {
 }
 
 function requestLbs(button) {
+  if (navigator.userAgent.includes("JiudaApp")) {
+    location.assign("/__jiuda_android_location");
+    return;
+  }
   if (!navigator.geolocation) { toast("当前浏览器不支持定位，请先选择城市。"); return; }
   button.disabled = true;
   button.textContent = "正在定位…";
@@ -1016,6 +1055,9 @@ let authMode = "login";
 function authCard() {
   const isReg = authMode === "register";
   const fields = input("账号（用户名 / 手机号）", "username", 'maxlength="24" autocomplete="username" placeholder="2–24 个字符"') +
+    (isReg ? input("邮箱地址（需验证后注册）", "email", 'type="email" maxlength="100" autocomplete="email" placeholder="例如：name@qq.com"') +
+      '<div class="button-row"><button type="button" class="secondary" data-send-register-code>发送注册验证码</button></div>' +
+      input("6 位邮箱验证码", "code", 'inputmode="numeric" maxlength="6" pattern="\\d{6}" placeholder="输入邮箱收到的 6 位验证码"') : "") +
     input("密码", "password", `type="password" maxlength="64" autocomplete="${isReg ? "new-password" : "current-password"}" placeholder="至少 6 位"`) +
     (isReg ? input("确认密码", "confirm", 'type="password" maxlength="64" autocomplete="new-password" placeholder="再次输入密码"') : "");
   return `<section class="panel auth-card">
@@ -1023,7 +1065,7 @@ function authCard() {
       <button type="button" role="tab" data-auth-tab="login" aria-selected="${!isReg}">登录</button>
       <button type="button" role="tab" data-auth-tab="register" aria-selected="${isReg}">注册</button>
     </div>
-    <p class="status-text">${isReg ? "注册后将自动登录，开启全新的个人主页与记录。" : "登录你的酒搭账号，进入应用并同步个人名片、好友与饮酒记录。"}</p>
+    <p class="status-text">${isReg ? "需通过真实邮箱验证码验证后完成注册。" : "登录你的酒搭账号，进入应用并同步个人名片、好友与饮酒记录。"}</p>
     ${form(isReg ? "auth-register" : "auth-login", fields, isReg ? "注册并登录" : "登录")}
   </section>`;
 }
@@ -1054,7 +1096,7 @@ function privatePage() {
           <div class="person">
             <span class="avatar">${profile ? esc([...profile.title][0]) : (user ? esc([...user.username][0]) : icon("person"))}</span>
             <div><h1>${esc(profile?.title || user?.username || "我的酒搭")}</h1>
-              <p>${user ? `<span class="auth-badge">已登录：${esc(user.username)}</span> ` : ""}${profile ? esc(profile.body.area + " · " + profile.body.vibe + " · " + profile.body.flavor) : "公开名片，让同城搭友认识你。"}</p>
+              <p>${user ? `<span class="auth-badge">已登录：${esc(user.username)}</span> ` : ""}${user?.email_verified ? `<span class="auth-badge">已验证邮箱：${esc(user.email)}</span> ` : ""}${profile ? esc(profile.body.area + " · " + profile.body.vibe + " · " + profile.body.flavor) : "公开名片，让同城搭友认识你。"}</p>
             </div>
           </div>
           <div class="rating">
@@ -1068,6 +1110,18 @@ function privatePage() {
           ${form("profile", fields, profile ? "更新公开名片" : "保存并公开搭友名片")}
         </details>
         ${profile ? `<p class="profile-feedback">评价反馈 · ${esc(stats.improve)}</p>` : ""}
+        ${user ? `<details ${user.email_verified ? "" : "open"}>
+          <summary>${user.email_verified ? `邮箱已验证（${esc(user.email)}）` : "绑定并验证邮箱"}${icon("down")}</summary>
+          <form data-form="verify-email">
+            ${input("邮箱地址", "email", 'type="email" maxlength="100" placeholder="例如：name@example.com"', user.email || "")}
+            <div class="button-row">
+              <button type="button" class="secondary" data-send-email-code>发送验证码</button>
+            </div>
+            ${input("6 位数字验证码", "code", 'inputmode="numeric" maxlength="6" pattern="\\d{6}" placeholder="输入 6 位验证码"')}
+            <button class="btn" type="submit">${user.email_verified ? "更换并验证邮箱" : "验证邮箱"}</button>
+            <div class="result" role="status"></div>
+          </form>
+        </details>` : ""}
         ${user ? `<div class="profile-logout"><button type="button" class="secondary logout-btn" data-logout>退出登录</button></div>` : ""}
       </section>
       <article class="panel inbox"><h3>${icon("chat")}搭友邀约</h3><p>${esc(inbox)}</p><p>${esc(friendNotice)}</p><div class="button-row">${btn("查看通知", "notifications")}${btn("处理好友申请", "following")}</div></article>
@@ -1078,7 +1132,7 @@ function privatePage() {
         <p>好友 ${state.friend_ids?.length || mine("follow").length} 人 · 已报名 ${mine("join").length} 场</p>
         <div class="shortcuts">
           ${shortcut("我的好友", "following", "users")}${shortcut("找酒搭", "match", "glasses")}
-          ${shortcut("扫一扫", "scan", "qr")}${shortcut("同城组局", "events", "calendar")}
+          ${shortcut("扫一扫", "scan", "qr")}${shortcut("建议反馈", "feedback", "spark")}
         </div>
       </section>
       <section class="panel account-tools">
@@ -1244,6 +1298,8 @@ function invite(id) {
   const qrKey = id ? "event-" + id : friendId || state.invite;
   return heading("扫码加酒搭", "面对面扫码即可打开同一组局或好友入口。", "INVITE A FRIEND", btn("去扫一扫", "scan", "secondary")) +
     '<div class="panel" style="text-align:center"><img class="qr" src="/qr.png?' + (id ? "invite=" : friendId ? "friend=" : "invite=") + encodeURIComponent(qrKey) + '" alt="酒搭二维码">' +
+    '<div><button type="button" class="secondary" data-save-qr>保存二维码</button></div>' +
+    (friendId && !id ? '<p>好友码 <code>' + esc(friendId) + '</code></p>' : '') +
     '<p class="mono">' + esc(link) + '</p><div class="button-row" style="justify-content:center"><button type="button" class="btn" data-copy="' + esc(link) + '">复制邀请链接</button></div>' +
     (!id && !friendId ? '<p class="muted">提示：先在「我的」发布搭友资料后，这里会自动生成你的专属好友链接。</p><div class="button-row" style="justify-content:center">' + btn("去发布资料", "mine", "secondary") + '</div>' : '') +
     (state.share.includes("127.0.0.1") || state.share.includes("localhost") ? '<p>当前是本机链接。手机扫码需要局域网地址或已部署的 HTTPS 入口。</p>' : '') + '</div>';
@@ -1254,7 +1310,7 @@ function scanPage() {
     '<section class="panel scan-panel"><div class="scan-stage"><video id="qr-video" playsinline muted hidden></video><div class="scan-frame" aria-hidden="true"></div><p id="scan-status">正在启动摄像头…</p></div>' +
     '<div class="button-row"><button type="button" class="btn" data-scan-start>开始扫描</button><label class="secondary scan-file">从相册选择<input type="file" accept="image/*" data-scan-file hidden></label></div>' +
     '<form class="code-lookup" data-form="event-code"><input name="code" inputmode="numeric" maxlength="6" pattern="\\d{6}" placeholder="6 位私密局数字码" required><button class="secondary" type="submit">加入私密局</button><div class="result" role="status"></div></form>' +
-    '<form data-form="scan-link"><label class="field">粘贴酒搭链接<input name="link" placeholder="例如 http://…/#event/… 或 ?friend=…" required></label><button class="secondary" type="submit">解析链接</button><div class="result" role="status"></div></form></section>';
+    '<form data-form="scan-link"><label class="field">酒搭链接或好友码<input name="link" placeholder="粘贴邀请链接或输入好友码" required></label><button class="secondary" type="submit">识别</button><div class="result" role="status"></div></form></section>';
 }
 
 function notificationStatusBar() {
@@ -1263,9 +1319,9 @@ function notificationStatusBar() {
   }
   if (!("Notification" in window)) return "";
   const perm = Notification.permission;
-  if (perm === "granted") return `<div class="notify-bar"><span>手机/浏览器通知栏提醒已开启</span></div>`;
+  if (perm === "granted") return `<div class="notify-bar"><span>通知权限已开启，页面保留在后台时仍会检查新消息</span></div>`;
   if (perm === "denied") return `<div class="notify-bar"><span>通知权限已被浏览器拦截，请在系统设置中开启通知。</span></div>`;
-  return `<div class="notify-bar"><span>开启手机通知栏提醒，切出页面也能及时收到申请与酒局消息</span><button type="button" class="btn" data-enable-notify>开启通知提醒</button></div>`;
+  return `<div class="notify-bar"><span>酒搭页面打开时，可在后台接收通知。</span><button type="button" class="btn" data-enable-notify>开启通知提醒</button></div>`;
 }
 
 function notificationsPage() {
@@ -1277,7 +1333,7 @@ function notificationsPage() {
   const eventRows = eventNotices.map(event =>
     `<article class="notification-item"><span class="notification-dot event"></span><div><strong>${esc(currentCity)}有新的酒局</strong><p>${esc(event.title)} · ${esc(event.when)}</p><button class="plain" data-go="event/${esc(event.id)}">查看组局${icon("next")}</button></div></article>`).join("");
   const saved = (state.notifications || []).map(row =>
-    `<article class="notification-item"><span class="notification-dot"></span><div><strong>${esc(row.title)}</strong><p>${esc(row.body?.event_title ? `「${row.body.event_title}」` : row.body?.sender || "消息状态有更新。")}</p></div></article>`).join("");
+    `<article class="notification-item"><span class="notification-dot"></span><div><strong>${esc(row.title)}</strong><p>${esc(row.body?.reply || (row.body?.event_title ? `「${row.body.event_title}」` : row.body?.sender || "消息状态有更新。"))}</p>${row.body?.type === "feedback_reply" ? `<button class="plain" data-go="feedback">查看反馈${icon("next")}</button>` : ""}</div></article>`).join("");
   const unreadCount = (state.notifications || []).length;
   const headerExtras = (unreadCount ? `<button type="button" class="secondary" data-mark-read>全部标为已读</button>` : "") + btn("返回我的", "mine", "secondary");
   return heading("消息通知", "入局审核、好友申请和附近新组局都会出现在这里。", "NOTIFICATIONS", headerExtras) +
@@ -1291,8 +1347,40 @@ let qrTimer = null;
 let qrBusy = false;
 let lastScannedValue = "";
 let lastScannedAt = 0;
+let scanGeneration = 0;
+const qrCanvas = document.createElement("canvas");
+
+function makeQrDetector() {
+  try {
+    return typeof window.BarcodeDetector === "function" ? new BarcodeDetector({formats: ["qr_code"]}) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readQr(source, detector) {
+  if (detector) {
+    try {
+      return (await detector.detect(source))[0]?.rawValue || "";
+    } catch {
+      // Use the bundled decoder if the platform detector cannot read this source.
+    }
+  }
+  if (typeof window.jsQR !== "function") return "";
+  const width = source.videoWidth || source.naturalWidth;
+  const height = source.videoHeight || source.naturalHeight;
+  if (!width || !height) return "";
+  const scale = Math.min(1, 1280 / Math.max(width, height));
+  qrCanvas.width = Math.max(1, Math.round(width * scale));
+  qrCanvas.height = Math.max(1, Math.round(height * scale));
+  const ctx = qrCanvas.getContext("2d", {willReadFrequently: true});
+  ctx.drawImage(source, 0, 0, qrCanvas.width, qrCanvas.height);
+  const pixels = ctx.getImageData(0, 0, qrCanvas.width, qrCanvas.height);
+  return window.jsQR(pixels.data, pixels.width, pixels.height)?.data || "";
+}
 
 function stopQrScan() {
+  scanGeneration++;
   clearInterval(qrTimer);
   qrTimer = null;
   qrBusy = false;
@@ -1303,7 +1391,8 @@ function stopQrScan() {
 async function parseScanValue(value, result) {
   let url;
   try {
-    url = new URL(String(value || "").trim(), location.origin);
+    const input = String(value || "").trim();
+    url = new URL(/^[a-f0-9]{20}$/i.test(input) ? "/?friend=" + input.toLowerCase() : input, location.origin);
   } catch {
     result.textContent = "链接格式无法识别。";
     return;
@@ -1347,57 +1436,48 @@ async function startQrScan(button) {
   const video = $("#qr-video"), status = $("#scan-status");
   if (!video || !status) return;
   stopQrScan();
-  if (!navigator.mediaDevices?.getUserMedia) {
-    status.textContent = "当前浏览器不支持摄像头扫描，请从相册选择二维码。";
+  const generation = scanGeneration;
+  qrDetector = makeQrDetector();
+  if (!navigator.mediaDevices?.getUserMedia || (!qrDetector && typeof window.jsQR !== "function")) {
+    status.textContent = "摄像头扫描不可用。你可以从相册选择二维码，或输入好友码、组局码。";
     if (button) { button.disabled = false; button.textContent = "开始扫描"; }
     return;
   }
   if (button) { button.textContent = "启动中…"; button.disabled = true; }
   try {
-    qrStream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: "environment"}}});
-    if ($("#qr-video") !== video) { stopQrScan(); return; }
-    video.srcObject = qrStream;
+    const stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: "environment"}}});
+    if (generation !== scanGeneration || $("#qr-video") !== video) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    qrStream = stream;
+    video.srcObject = stream;
     video.hidden = false;
     await video.play();
-    let hasBarcode = false;
-    if ("BarcodeDetector" in window) {
+    if (generation !== scanGeneration) return;
+    status.textContent = "请将二维码放入框内。";
+    if (button) button.textContent = "持续扫描中…";
+    lastScannedValue = "";
+    lastScannedAt = 0;
+    qrTimer = setInterval(async () => {
+      if (qrBusy || !video.videoWidth || generation !== scanGeneration) return;
+      qrBusy = true;
       try {
-        qrDetector = new BarcodeDetector({formats: ["qr_code"]});
-        hasBarcode = true;
-      } catch {
-        qrDetector = null;
-      }
-    }
-    status.textContent = hasBarcode
-      ? "请将二维码放入框内。"
-      : "当前浏览器不支持原生二维码识别，可使用下方「6 位局码」或「粘贴链接」（手机可用系统相机扫码）。";
-    if (hasBarcode && qrDetector) {
-      if (button) { button.textContent = "持续扫描中…"; button.disabled = true; }
-      lastScannedValue = "";
-      lastScannedAt = 0;
-      qrTimer = setInterval(async () => {
-        if (qrBusy || !video.videoWidth || $("#qr-video") !== video) return;
-        qrBusy = true;
-        try {
-          const codes = await qrDetector.detect(video);
-          const raw = codes[0]?.rawValue;
-          if (raw) {
-            const now = Date.now();
-            if (raw !== lastScannedValue || now - lastScannedAt > 2500) {
-              lastScannedValue = raw;
-              lastScannedAt = now;
-              await parseScanValue(raw, $("#scan-status"));
-            }
-          }
-        } catch { /* Keep scanning continuously until a readable QR code appears. */ }
-        finally { qrBusy = false; }
-      }, 150);
-    } else if (button) {
-      button.disabled = false;
-      button.textContent = "重新扫描";
-      $('[data-form="event-code"] input[name="code"]')?.focus();
-    }
+        const raw = await readQr(video, qrDetector);
+        if (!raw || generation !== scanGeneration) return;
+        const now = Date.now();
+        if (raw !== lastScannedValue || now - lastScannedAt > 2500) {
+          lastScannedValue = raw;
+          lastScannedAt = now;
+          await parseScanValue(raw, status);
+        }
+      } catch { /* Keep scanning the next frame. */ }
+      finally { if (generation === scanGeneration) qrBusy = false; }
+    }, 250);
   } catch {
+    if (generation !== scanGeneration) return;
+    stopQrScan();
+    video.hidden = true;
     status.textContent = "无法开启摄像头，请检查浏览器权限，或从相册选择二维码。";
     if (button) { button.disabled = false; button.textContent = "重新扫描"; }
   }
@@ -1470,8 +1550,19 @@ const views = {
     '<section class="section stack">' + mine("recharge", null).map(row => block("¥" + row.body.yuan, "演示订单 · 未支付")).join("") + '</section>',
   coupons: () => heading("礼券中心", "领取餐酒搭配体验券并查看状态。", "BENEFITS") +
     block("风土餐酒搭配体验券", "示例礼券仅用于体验领券流程。", action(has("coupon", "food") ? "已领取" : "领取体验券", "coupon", "food")),
-  feedback: () => heading("组局体验反馈", "向管理端提交正向评价或秩序改进建议。", "COMMUNITY FEEDBACK", btn("返回广场", "square")) +
-    '<div class="panel">' + form("feedback", input("反馈主题", "title", 'maxlength="60"') + textarea("正向体验或可改进之处", "detail"), "提交反馈") + '</div>',
+  feedback: () => {
+    const statusText = {pending: "待处理", resolved: "已采纳处理", rejected: "暂未采纳"};
+    const history = mine("feedback", null);
+    return heading("产品建议与反馈", "向开发团队提交功能建议、问题反馈或体验改进意见，处理进度与回复会实时同步到这里。", "DEVELOPER FEEDBACK", btn("返回我的", "mine", "secondary")) +
+      '<div class="panel">' + form("feedback",
+        select("反馈类型", "category", ["功能建议", "Bug 反馈", "界面体验", "其他建议"]) +
+        input("建议主题", "title", 'maxlength="60" placeholder="例如：希望增加组局时间筛选"') +
+        textarea("详细描述", "detail", 500) +
+        '<label class="field">联系方式（选填，方便回访）<input name="contact" maxlength="80" placeholder="微信号 / 邮箱 / 手机号（选填）"></label>',
+        "提交给开发者") + '</div>' +
+      (history.length ? `<section class="section stack"><h3>我的反馈记录（${history.length}）</h3>${history.map(row =>
+        `<article class="panel"><div class="row"><strong>${esc(row.title)}</strong><span class="chip">${esc(row.body?.category || "建议")} · ${esc(statusText[row.status] || row.status)}</span></div><p>${esc(row.body?.detail)}</p>${row.body?.reply ? `<div class="alert-note" style="background:#f5f0e8;border-color:#d8cbb8;color:#301f23"><strong>开发者回复：</strong>${esc(row.body.reply)}</div>` : ""}</article>`).join("")}</section>` : "");
+  },
 };
 
 function render() {
@@ -1490,12 +1581,13 @@ function render() {
   syncCityLabel();
   syncNotificationBadge();
   const previous = route;
+  if (previous === "auth") window.jiudaRefreshCity();
   let [page, id] = (location.hash.slice(1) || "home").split("/");
   if (!Object.prototype.hasOwnProperty.call(views, page)) page = "home";
   route = page;
   if (previous !== page) {
     window.scrollTo(0, 0);
-    clearInterval(meditation);
+    clearInterval(meditation); meditation = null;
   }
   stopLiveObserve();
   stopQrScan();
@@ -1677,7 +1769,7 @@ async function record(button) {
         if (note) note.textContent = resp.message || "";
         if (resp.result) {
           const bpm = resp.result.bpm;
-          const displayBpm = bpm == null ? null : Math.round((bpm + 20) * 10) / 10;
+          const displayBpm = bpm == null ? null : Math.round(bpm * 10) / 10;
           if (callResult) callResult.innerHTML = formatObserveCard("微醺检测结果", {...resp.result, bpm: displayBpm});
           stopLiveObserve();
           if (statusEl) statusEl.textContent = "检测完成";
@@ -1730,6 +1822,34 @@ document.addEventListener("click", async event => {
   else if ("scanStart" in d) { startQrScan(button); }
   else if ("bannerClose" in d) { const b = $("#notify-banner"); if (b) b.hidden = true; clearTimeout(bannerTimer); }
   else if ("enableNotify" in d) { await requestNotifyPermission(); }
+  else if ("sendRegisterCode" in d || "sendEmailCode" in d) {
+    const emailForm = button.closest("form");
+    const emailInput = emailForm?.querySelector('input[name="email"]');
+    const resultEl = emailForm?.querySelector(".result");
+    const emailVal = emailInput?.value?.trim() || "";
+    const endpoint = "sendRegisterCode" in d ? "/api/auth/register/send" : "/api/auth/email/send";
+    const resetLabel = "sendRegisterCode" in d ? "发送注册验证码" : "发送验证码";
+    if (!emailVal) { if (resultEl) resultEl.textContent = "请先输入邮箱地址。"; return; }
+    button.disabled = true;
+    try {
+      const res = await api(endpoint, {email: emailVal});
+      if (resultEl) resultEl.textContent = res.message;
+      toast(res.message);
+      let left = 60;
+      const timer = setInterval(() => {
+        if (!document.body.contains(button) || --left <= 0) {
+          clearInterval(timer);
+          button.disabled = false;
+          button.textContent = resetLabel;
+        } else {
+          button.textContent = `重新发送 (${left}s)`;
+        }
+      }, 1000);
+    } catch (error) {
+      if (resultEl) resultEl.textContent = error.message;
+      button.disabled = false;
+    }
+  }
   else if ("markRead" in d) {
     button.disabled = true;
     try { await api("/api/notifications/read", {}); await reload(); render(); toast("已全部标为已读。"); }
@@ -1770,12 +1890,12 @@ document.addEventListener("click", async event => {
     catch { showDialog("复制邀请链接", '<p class="mono">' + esc(d.copy) + '</p>'); }
   } else if ("record" in d) { await record(button); }
   else if ("meditate" in d) {
-    clearInterval(meditation);
+    clearInterval(meditation); meditation = null;
     const line = $("#meditation-text");
     let remaining = 60;
     const tick = () => {
       line.textContent = remaining > 0 ? (remaining % 8 > 4 ? "自然吸气" : "缓缓呼气") + " · " + remaining + " 秒" : "练习完成，慢慢把注意力带回周围。";
-      if (remaining-- <= 0) clearInterval(meditation);
+      if (remaining-- <= 0) { clearInterval(meditation); meditation = null; }
     };
     tick();
     meditation = setInterval(tick, 1000);
@@ -1842,7 +1962,8 @@ document.addEventListener("submit", async event => {
     } else if (kind === "observe-source") {
       result.textContent = "正在运行多模态融合 GBDT 与原视频 rPPG 分析…";
       const answer = await api("/api/research/source", data);
-      result.innerHTML = (answer.fusion ? formatObserveCard("Fusion GBDT 多模态结果", answer.fusion) : "") + (answer.camera ? formatObserveCard("Camera GBDT 原视频结果", answer.camera) : "");
+      result.innerHTML = (answer.fusion ? formatObserveCard("Fusion GBDT 多模态结果", answer.fusion) : "") + (answer.camera ? formatObserveCard("Camera GBDT 原视频结果", answer.camera) : "") +
+        (answer.camera_error ? `<p class="muted">原视频分析：${esc(answer.camera_error)}</p>` : "");
     } else if (kind === "nominate-venue") {
       const res = await api("/api/venues/nominate", data);
       await reload(); render(); toast(res.message);
@@ -1864,6 +1985,11 @@ document.addEventListener("submit", async event => {
       await reload();
       render();
       toast(res.message);
+    } else if (kind === "verify-email") {
+      const res = await api("/api/auth/email/verify", {email: data.email, code: data.code});
+      await reload();
+      render();
+      toast(res.message);
     } else if (kind === "event-message") {
       const res = await api("/api/action/event_message", data);
       source.reset();
@@ -1871,7 +1997,8 @@ document.addEventListener("submit", async event => {
       toast(res.message);
     } else if (kind === "auth-login" || kind === "auth-register") {
       const endpoint = kind === "auth-register" ? "/api/auth/register" : "/api/auth/login";
-      const res = await api(endpoint, data);
+      const payload = kind === "auth-register" ? {...data, city: currentCity} : data;
+      const res = await api(endpoint, payload);
       await reload();
       if (route === "auth" || route === "login") go("home");
       else render();
@@ -1896,17 +2023,23 @@ document.addEventListener("change", async event => {
   const input = event.target;
   if (!(input instanceof HTMLInputElement) || !input.matches("[data-scan-file]") || !input.files?.[0]) return;
   const result = $("#scan-status");
-  if (!("BarcodeDetector" in window)) {
-    result.textContent = "当前浏览器暂不支持图片二维码识别，请粘贴链接。";
-    return;
-  }
+  const imageUrl = URL.createObjectURL(input.files[0]);
   try {
-    const detector = new BarcodeDetector({formats: ["qr_code"]});
-    const codes = await detector.detect(await createImageBitmap(input.files[0]));
-    if (codes[0]?.rawValue) await parseScanValue(codes[0].rawValue, result);
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = reject;
+      image.src = imageUrl;
+    });
+    const raw = await readQr(image, makeQrDetector());
+    if ($("#scan-status") !== result) return;
+    if (raw) await parseScanValue(raw, result);
     else result.textContent = "没有识别到二维码，请重新选择清晰图片。";
   } catch {
-    result.textContent = "图片二维码识别失败，请粘贴链接。";
+    if ($("#scan-status") === result) result.textContent = "图片二维码识别失败，请输入好友码或粘贴链接。";
+  } finally {
+    URL.revokeObjectURL(imageUrl);
+    input.value = "";
   }
 });
 
@@ -1925,6 +2058,7 @@ async function shareEvent(id) {
   }
   showDialog("分享组局", `<div class="stack" style="text-align:center">
     <img class="qr" src="/qr.png?invite=${encodeURIComponent("event-" + id)}" alt="组局二维码">
+    <button type="button" class="secondary" data-save-qr>保存二维码</button>
     <p class="muted">${esc(ev.title)} · ${esc(ev.when)}</p>
     <p class="mono">${esc(shareUrl)}</p>
     <div class="button-row" style="justify-content:center">
@@ -1945,11 +2079,17 @@ async function requestNotifyPermission() {
     return;
   }
   const perm = await Notification.requestPermission();
+  if (perm === "granted" && "serviceWorker" in navigator) {
+    notificationWorker ||= navigator.serviceWorker.register("/static/notification-worker.js");
+    notificationWorker.catch(() => { notificationWorker = null; });
+  }
   render();
   toast(perm === "granted" ? "已开启手机/浏览器通知栏提醒。" : "未开启通知权限，将使用页内横幅提醒。");
 }
 
-function sendSystemNotification(title, body, targetRoute) {
+let notificationWorker;
+
+async function sendSystemNotification(title, body, targetRoute) {
   if (window.JiudaNotify?.notify) {
     try {
       window.JiudaNotify.notify(String(title || "酒搭"), String(body || ""), String(targetRoute || ""));
@@ -1957,14 +2097,29 @@ function sendSystemNotification(title, body, targetRoute) {
     } catch { /* Fallback to Web Notification API. */ }
   }
   if ("Notification" in window && Notification.permission === "granted" && document.hidden) {
+    const message = String(title || "酒搭");
+    const options = {body: String(body || ""), icon: "/static/jiuda-192.png", tag: targetRoute || "jiuda",
+      data: {route: targetRoute || "notifications"}};
+    if ("serviceWorker" in navigator) {
+      try {
+        notificationWorker ||= navigator.serviceWorker.register("/static/notification-worker.js");
+        const registration = await notificationWorker;
+        if (registration.active) {
+          await registration.showNotification(message, options);
+          return;
+        }
+      } catch {
+        notificationWorker = null;
+      }
+    }
     try {
-      const n = new Notification(String(title || "酒搭"), {body: String(body || ""), icon: "/static/jiuda-192.png", tag: targetRoute || "jiuda"});
-      n.onclick = () => {
+      const notification = new Notification(message, options);
+      notification.onclick = () => {
         window.focus();
-        if (targetRoute) go(targetRoute);
-        n.close();
+        go(options.data.route);
+        notification.close();
       };
-    } catch { /* Some mobile webviews disallow direct Notification constructor. */ }
+    } catch { /* Use the page banner when system notifications are unavailable. */ }
   }
 }
 
@@ -1977,7 +2132,7 @@ function showNoticeBanner({title, body, to, label = "查看"}) {
     </div>
     ${to ? `<div class="notify-banner-actions"><button type="button" class="btn" data-go="${esc(to)}">${esc(label)}</button></div>` : ""}`;
   banner.hidden = false;
-  navigator.vibrate?.([70, 40, 70]);
+  if (!document.hidden) navigator.vibrate?.([70, 40, 70]);
   clearTimeout(bannerTimer);
   bannerTimer = setTimeout(() => { banner.hidden = true; }, 8000);
 }
@@ -1992,16 +2147,18 @@ function syncNotificationBadge() {
 function stateSignature(s) {
   if (!s?.user) return "";
   return JSON.stringify({
-    events: (s.events || []).map(e => [e.id, s.totals?.[e.id] || 0]),
+    events: s.events,
+    totals: s.totals,
+    members: s.event_members,
     friends: s.friend_ids || [],
     reqs: (s.friend_requests || []).map(r => r.id),
     out: (s.outgoing_friend_requests || []).map(r => [r.id, r.status]),
     evIn: (s.incoming_event_apps || []).map(a => a.id),
     evOut: (s.outgoing_event_apps || []).map(a => [a.id, a.status]),
-    notifs: (s.notifications || []).map(n => n.id),
+    notifs: s.notifications,
     incoming: (s.incoming || []).map(i => i.id),
     mine: (s.mine || []).map(m => [m.id, m.status]),
-    posts: (s.posts || []).length,
+    posts: s.posts,
     sober: (s.sober || []).length,
     venues: (s.venues || []).length,
     cand: (s.candidate_venues || []).length,
@@ -2037,8 +2194,8 @@ function notifyStateUpdates(prev, next) {
     sendSystemNotification("有新的酒局", body, "event/" + ev.id);
   }
   for (const n of newNotifs) {
-    const targetRoute = n.body?.event_id ? "event/" + n.body.event_id : "following";
-    const body = n.body?.event_title ? `组局「${n.body.event_title}」：${n.title}` : (n.body?.sender ? `${n.body.sender} 已同意你的好友申请` : "消息状态有更新");
+    const targetRoute = n.body?.type === "feedback_reply" ? "feedback" : (n.body?.event_id ? "event/" + n.body.event_id : "following");
+    const body = n.body?.reply ? `开发者回复：${n.body.reply}` : (n.body?.event_title ? `组局「${n.body.event_title}」：${n.title}` : (n.body?.sender ? `${n.body.sender} 已同意你的好友申请` : "消息状态有更新"));
     alerts.push({title: n.title || "新消息", body, to: targetRoute, label: "查看"});
     sendSystemNotification(n.title || "新消息", body, targetRoute);
   }
@@ -2055,24 +2212,27 @@ function notifyStateUpdates(prev, next) {
 }
 
 let syncingState = false;
+let pendingStateRender = false;
 async function syncState() {
-  if (syncingState || !state?.user || document.hidden) return;
+  if (syncingState || !state?.user) return;
+  if (document.hidden && !window.JiudaNotify?.notify &&
+      (!("Notification" in window) || Notification.permission !== "granted")) return;
   syncingState = true;
   try {
     const prev = state;
     const next = await api("/api/state");
+    if (state !== prev) return;
     if (!next.user) {
       state = next;
       render();
       return;
     }
-    const changed = stateSignature(prev) !== stateSignature(next);
+    pendingStateRender ||= stateSignature(prev) !== stateSignature(next);
     state = next;
     syncNotificationBadge();
-    notifyStateUpdates(prev, next);
-    const busy = Boolean(app.querySelector("input:focus, textarea:focus, select:focus") || qrStream || liveObserve || meditation);
-    if (changed && !busy) render();
-    else if (route === "event") {
+    if (prev.user.id === next.user.id) notifyStateUpdates(prev, next);
+    if (document.hidden) return;
+    if (!paintState() && route === "event") {
       const evId = location.hash.slice(1).split("/")[1];
       if (evId) loadEventMessages(evId);
     }
@@ -2080,7 +2240,27 @@ async function syncState() {
   finally { syncingState = false; }
 }
 
-setInterval(syncState, 1200);
+function paintState() {
+  if (!pendingStateRender || !state?.user || document.hidden || dialog.open ||
+      qrStream || liveObserve || meditation || media ||
+      app.querySelector("input:focus, textarea:focus, select:focus") ||
+      [...app.querySelectorAll("textarea, input")].some(el => el.value !== el.defaultValue)) return false;
+  pendingStateRender = false;
+  render();
+  return true;
+}
+
+setInterval(syncState, 3000);
+window.addEventListener("jiuda-resume", () => {
+  if (state?.user) window.jiudaRefreshCity();
+  syncState();
+});
+window.addEventListener("online", syncState);
+window.addEventListener("pageshow", syncState);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && state?.user) window.jiudaRefreshCity();
+});
+window.addEventListener("pageshow", () => { if (state?.user) window.jiudaRefreshCity(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) syncState(); });
 window.addEventListener("focus", syncState);
 
@@ -2143,6 +2323,7 @@ async function start() {
   try {
     await reload();
     render();
+    if (state.user) window.jiudaRefreshCity();
     setupAppDownloads();
     await handlePendingFriendQuery();
   } catch (error) {

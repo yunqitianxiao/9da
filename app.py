@@ -1,4 +1,5 @@
 import base64
+from contextlib import closing
 from datetime import datetime, timezone
 from functools import wraps
 import hmac
@@ -72,11 +73,21 @@ with db() as con:
         disabled INTEGER NOT NULL DEFAULT 0);
     CREATE UNIQUE INDEX IF NOT EXISTS users_username_nocase ON users(lower(username));
     """)
-    try:
-        con.execute("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0")
-    except sqlite3.OperationalError:
-        pass
+    for ddl in (
+        "ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0",
+    ):
+        try:
+            con.execute(ddl)
+        except sqlite3.OperationalError:
+            pass
     con.executescript("""
+    CREATE TABLE IF NOT EXISTS email_codes (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, email TEXT NOT NULL,
+        code TEXT NOT NULL, purpose TEXT NOT NULL DEFAULT 'bind',
+        expires_at REAL NOT NULL, used INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL);
+    CREATE INDEX IF NOT EXISTS email_codes_user ON email_codes(user_id, email, created);
     CREATE TABLE IF NOT EXISTS venue_nominations (
         id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, city TEXT NOT NULL,
         area TEXT NOT NULL, venue TEXT NOT NULL, style TEXT NOT NULL, guide TEXT NOT NULL,
@@ -195,8 +206,25 @@ def protect_writes():
             abort(403)
 
 
+@app.get("/api/health")
+def health():
+    try:
+        with closing(db()) as con:
+            con.execute("SELECT 1 FROM items LIMIT 1").fetchone()
+    except sqlite3.Error:
+        app.logger.exception("Health check could not read the database")
+        return jsonify(status="unavailable"), 503
+    return jsonify(status="ok")
+
+
 @app.get("/")
 def home():
+    uid()
+    return send_file(ROOT / "static" / "lite" / "index.html")
+
+
+@app.get("/classic")
+def classic_home():
     uid()
     return render_template("index.html")
 
@@ -314,7 +342,7 @@ def require_auth_for_api():
     if not request.path.startswith("/api/"):
         return None
     if request.path.startswith("/api/admin") or request.path in (
-        "/api/state", "/api/auth/login", "/api/auth/register", "/api/auth/logout", "/api/health"
+        "/api/state", "/api/auth/login", "/api/auth/register", "/api/auth/register/send", "/api/auth/logout", "/api/health"
     ):
         return None
     if not session.get("user_id"):
@@ -333,7 +361,7 @@ def state():
     user_id = session.get("user_id")
     if user_id:
         with db() as con:
-            u = con.execute("SELECT username, COALESCE(disabled, 0) AS disabled FROM users WHERE id=?",
+            u = con.execute("SELECT username, COALESCE(disabled, 0) AS disabled, COALESCE(email, '') AS email, COALESCE(email_verified, 0) AS email_verified FROM users WHERE id=?",
                             (user_id,)).fetchone()
         if u is None or u["disabled"]:
             session.pop("user_id", None)
@@ -348,6 +376,7 @@ def state():
         )
     owner = uid()
     with db() as con:
+        _ensure_user_profile(con, owner, session.get("username") or "搭友")
         events = entries(con, kind="event", status="active")
         posts = entries(con, kind="post", status="active")
         sober = entries(con, kind="support", status="active")
@@ -419,8 +448,23 @@ def state():
         friend_ids=friend_ids, friend_requests=friend_requests,
         outgoing_friend_requests=outgoing_requests,
         notifications=list(map(public, notifications)),
-        user={"id": session["user_id"], "username": session["username"]} if session.get("user_id") else None,
+        user={"id": session["user_id"], "username": session["username"],
+              "email": u["email"] if user_id and u else "",
+              "email_verified": bool(u["email_verified"]) if user_id and u else False} if session.get("user_id") else None,
         pulse=pulse_available(), delivery=bool(WEBHOOK), ios_package=(ROOT / "jiuda.ipa").is_file(), share=PUBLIC_URL or request.host_url.rstrip("/"))
+
+
+def _ensure_user_profile(con, owner, username, city=""):
+    if profile_for_owner(con, owner) is not None:
+        return
+    clean_name = str(username or "搭友").strip()[:22] or "搭友"
+    clean_city = str(city or "").strip().replace("·", "").strip()[:14]
+    area = f"{clean_city} · 同城" if clean_city else "同城"
+    write(
+        con, "profile", clean_name,
+        {"area": area, "vibe": "轻松微醺", "flavor": "都可以"},
+        "active", owner=owner,
+    )
 
 
 def _auth_payload():
@@ -434,6 +478,48 @@ def _auth_payload():
     return username, password, data
 
 
+@app.post("/api/auth/register/send")
+def send_register_email_code():
+    data = request.get_json(silent=True) or {}
+    email = str(data.get("email") or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", email) or len(email) > 100:
+        return jsonify(error="请输入正确的邮箱地址。"), 400
+    now = time.time()
+    code_id = secrets.token_hex(10)
+    code = f"{secrets.randbelow(900000) + 100000}"
+    with db() as con:
+        taken = con.execute(
+            "SELECT id FROM users WHERE lower(email)=lower(?) AND COALESCE(email_verified, 0)=1",
+            (email,),
+        ).fetchone()
+        if taken:
+            return jsonify(error="该邮箱已注册，请直接登录。"), 400
+        recent = con.execute(
+            "SELECT created FROM email_codes WHERE purpose='register' AND lower(email)=lower(?) AND created>? ORDER BY created DESC LIMIT 1",
+            (email, now - 60),
+        ).fetchone()
+        if recent:
+            wait = max(1, int(60 - (now - recent["created"])))
+            return jsonify(error=f"发送过于频繁，请 {wait} 秒后再试。"), 429
+        con.execute(
+            "INSERT INTO email_codes (id, user_id, email, code, purpose, expires_at, used, created) "
+            "VALUES (?, 'register', ?, ?, 'register', ?, 0, ?)",
+            (code_id, email, code, now + 600, now),
+        )
+    try:
+        sent = _send_verification_email(email, code)
+    except Exception as err:
+        app.logger.exception("SMTP register send failed")
+        with db() as con:
+            con.execute("DELETE FROM email_codes WHERE id=?", (code_id,))
+        return jsonify(error=f"邮件发送失败：{err}"), 502
+    if not sent:
+        with db() as con:
+            con.execute("DELETE FROM email_codes WHERE id=?", (code_id,))
+        return jsonify(error="邮件发信服务未配置，无法发送真实验证码。"), 503
+    return jsonify(ok=True, message=f"注册验证码已发送至 {email}，10 分钟内有效。")
+
+
 @app.post("/api/auth/register")
 def auth_register():
     try:
@@ -443,18 +529,45 @@ def auth_register():
     confirm = data.get("confirm")
     if confirm is not None and confirm != password:
         return jsonify(error="两次输入的密码不一致。"), 400
+    email = str(data.get("email") or "").strip().lower()
+    code = str(data.get("code") or "").strip()
+    if not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", email) or len(email) > 100:
+        return jsonify(error="请输入正确的邮箱地址。"), 400
+    if not re.fullmatch(r"\d{6}", code):
+        return jsonify(error="请输入 6 位邮箱验证码。"), 400
+    now = time.time()
     with db() as con:
         exists = con.execute("SELECT id FROM users WHERE lower(username)=lower(?)", (username,)).fetchone()
         if exists is not None:
             return jsonify(error="该账号已注册，请直接登录。"), 400
+        email_taken = con.execute(
+            "SELECT id FROM users WHERE lower(email)=lower(?) AND COALESCE(email_verified, 0)=1",
+            (email,),
+        ).fetchone()
+        if email_taken is not None:
+            return jsonify(error="该邮箱已注册，请直接登录。"), 400
+        code_row = con.execute(
+            "SELECT id, code, expires_at FROM email_codes "
+            "WHERE purpose='register' AND lower(email)=lower(?) AND used=0 ORDER BY created DESC LIMIT 1",
+            (email,),
+        ).fetchone()
+        if code_row is None or code_row["code"] != code:
+            return jsonify(error="邮箱验证码不正确。"), 400
+        if code_row["expires_at"] < now:
+            return jsonify(error="邮箱验证码已过期，请重新发送。"), 400
+        con.execute("UPDATE email_codes SET used=1 WHERE id=?", (code_row["id"],))
         user_id = "u_" + secrets.token_hex(10)
-        con.execute("INSERT INTO users (id, username, password_hash, created, disabled) VALUES (?, ?, ?, ?, 0)",
-                    (user_id, username, generate_password_hash(password), time.time()))
+        con.execute(
+            "INSERT INTO users (id, username, password_hash, created, disabled, email, email_verified) "
+            "VALUES (?, ?, ?, ?, 0, ?, 1)",
+            (user_id, username, generate_password_hash(password), now, email),
+        )
+        _ensure_user_profile(con, user_id, username, data.get("city", ""))
     session.permanent = True
     session["uid"] = user_id
     session["user_id"] = user_id
     session["username"] = username
-    return jsonify(ok=True, user={"id": user_id, "username": username}, message="注册并登录成功")
+    return jsonify(ok=True, user={"id": user_id, "username": username, "email": email, "email_verified": True}, message="注册并登录成功")
 
 
 @app.post("/api/auth/login")
@@ -466,6 +579,8 @@ def auth_login():
     with db() as con:
         row = con.execute("SELECT id, username, password_hash, COALESCE(disabled, 0) AS disabled FROM users WHERE lower(username)=lower(?)",
                           (username,)).fetchone()
+        if row is not None and not row["disabled"]:
+            _ensure_user_profile(con, row["id"], row["username"])
     if row is None or not check_password_hash(row["password_hash"], password):
         return jsonify(error="账号或密码错误。"), 401
     if row["disabled"]:
@@ -483,6 +598,109 @@ def auth_logout():
     session.pop("username", None)
     session["uid"] = secrets.token_urlsafe(16)
     return jsonify(ok=True, message="已退出登录")
+
+
+def _smtp_config():
+    host = os.environ.get("JIUDA_SMTP_HOST", "").strip()
+    user = os.environ.get("JIUDA_SMTP_USER", "").strip()
+    password = os.environ.get("JIUDA_SMTP_PASS", "").strip()
+    port = int(os.environ.get("JIUDA_SMTP_PORT", "465"))
+    sender = os.environ.get("JIUDA_SMTP_FROM", "").strip() or user
+    return host, port, user, password, sender
+
+
+def _send_verification_email(to_email, code):
+    host, port, user, password, sender = _smtp_config()
+    if not (host and user and password):
+        return False
+    import smtplib
+    from email.message import EmailMessage
+
+    msg = EmailMessage()
+    msg["Subject"] = "【酒搭 Deepdrink】邮箱验证码"
+    msg["From"] = sender
+    msg["To"] = to_email
+    msg.set_content(f"你好，你的酒搭邮箱验证码是：{code}\n10 分钟内有效，请勿泄露给他人。")
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=10) as client:
+            client.login(user, password)
+            client.send_message(msg)
+    else:
+        with smtplib.SMTP(host, port, timeout=10) as client:
+            client.starttls()
+            client.login(user, password)
+            client.send_message(msg)
+    return True
+
+
+@app.post("/api/auth/email/send")
+def send_email_code():
+    user_id = session.get("user_id")
+    data = request.get_json(silent=True) or {}
+    email = str(data.get("email") or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", email) or len(email) > 100:
+        return jsonify(error="请输入正确的邮箱地址。"), 400
+    now = time.time()
+    with db() as con:
+        taken = con.execute(
+            "SELECT id FROM users WHERE lower(email)=lower(?) AND COALESCE(email_verified, 0)=1 AND id!=?",
+            (email, user_id),
+        ).fetchone()
+        if taken:
+            return jsonify(error="该邮箱已被其他账号验证绑定。"), 400
+        recent = con.execute(
+            "SELECT created FROM email_codes WHERE user_id=? AND created>? ORDER BY created DESC LIMIT 1",
+            (user_id, now - 60),
+        ).fetchone()
+        if recent:
+            wait = max(1, int(60 - (now - recent["created"])))
+            return jsonify(error=f"发送过于频繁，请 {wait} 秒后再试。"), 429
+        code = f"{secrets.randbelow(900000) + 100000}"
+        con.execute(
+            "INSERT INTO email_codes (id, user_id, email, code, purpose, expires_at, used, created) "
+            "VALUES (?, ?, ?, ?, 'bind', ?, 0, ?)",
+            (secrets.token_hex(10), user_id, email, code, now + 600, now),
+        )
+    try:
+        sent = _send_verification_email(email, code)
+    except Exception as err:
+        app.logger.exception("SMTP send failed")
+        return jsonify(error=f"邮件发送失败：{err}"), 502
+    if sent:
+        return jsonify(ok=True, mode="smtp", message=f"验证码已发送至 {email}，10 分钟内有效。")
+    return jsonify(error="邮件发信服务未配置，请联系管理员配置 SMTP。"), 503
+
+
+@app.post("/api/auth/email/verify")
+def verify_email_code():
+    user_id = session.get("user_id")
+    data = request.get_json(silent=True) or {}
+    email = str(data.get("email") or "").strip().lower()
+    code = str(data.get("code") or "").strip()
+    if not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", email):
+        return jsonify(error="请输入正确的邮箱地址。"), 400
+    if not re.fullmatch(r"\d{6}", code):
+        return jsonify(error="请输入 6 位数字验证码。"), 400
+    now = time.time()
+    with db() as con:
+        taken = con.execute(
+            "SELECT id FROM users WHERE lower(email)=lower(?) AND COALESCE(email_verified, 0)=1 AND id!=?",
+            (email, user_id),
+        ).fetchone()
+        if taken:
+            return jsonify(error="该邮箱已被其他账号验证绑定。"), 400
+        row = con.execute(
+            "SELECT id, code, expires_at FROM email_codes "
+            "WHERE user_id=? AND lower(email)=lower(?) AND used=0 ORDER BY created DESC LIMIT 1",
+            (user_id, email),
+        ).fetchone()
+        if row is None or row["code"] != code:
+            return jsonify(error="验证码不正确。"), 400
+        if row["expires_at"] < now:
+            return jsonify(error="验证码已过期，请重新发送。"), 400
+        con.execute("UPDATE email_codes SET used=1 WHERE id=?", (row["id"],))
+        con.execute("UPDATE users SET email=?, email_verified=1 WHERE id=?", (email, user_id))
+    return jsonify(ok=True, email=email, message="邮箱验证成功！")
 
 
 PROMOTE_MIN_UP = int(os.environ.get("JIUDA_VENUE_PROMOTE_UP", "5"))
@@ -731,7 +949,7 @@ def get_event_messages(event_id):
             return jsonify(error="仅组局发起人与已加入成员可查看局内留言。"), 403
         rows = con.execute(
             "SELECT * FROM items WHERE kind='event_message' AND status='active' "
-            "AND json_extract(body,'$.target')=? ORDER BY created ASC LIMIT 80",
+            "AND json_extract(body,'$.target')=? ORDER BY created DESC, rowid DESC LIMIT 80",
             (event_id,),
         ).fetchall()
     messages = [{
@@ -741,7 +959,7 @@ def get_event_messages(event_id):
         "text": json.loads(r["body"]).get("text", ""),
         "created": r["created"],
         "is_self": r["owner"] == owner,
-    } for r in rows]
+    } for r in reversed(rows)]
     return jsonify(messages=messages)
 
 
@@ -865,7 +1083,7 @@ def action(action):
                             raise ValueError("请先在「我的」发布搭友资料。")
                         existing = con.execute(
                             "SELECT id,status FROM items WHERE owner=? AND kind='friend_request' "
-                            "AND json_extract(body,'$.target')=? AND status IN ('pending','accepted')",
+                            "AND json_extract(body,'$.target')=? AND status='pending'",
                             (owner, target),
                         ).fetchone()
                         if existing:
@@ -1089,6 +1307,15 @@ def action(action):
             elif action in {"post", "support", "strength", "guard", "feedback"}:
                 title = field(data, "title", 60)
                 body = {"detail": field(data, "detail", 500)}
+                if action == "feedback":
+                    allowed_cats = {"功能建议", "Bug 反馈", "界面体验", "其他建议"}
+                    cat = str(data.get("category") or "功能建议").strip()
+                    body["category"] = cat if cat in allowed_cats else "功能建议"
+                    contact = str(data.get("contact") or "").strip()[:80]
+                    if contact:
+                        body["contact"] = contact
+                    if session.get("username"):
+                        body["username"] = session["username"]
                 status = "pending" if action in {"guard", "feedback"} else "active"
             elif action == "merchant":
                 title = field(data, "title", 60)
@@ -1235,10 +1462,23 @@ def moderate():
                "support": {"active", "hidden"}, "tasting": {"active", "hidden"}, "event": {"active", "hidden"}}
     if status not in choices.get(kind, set()):
         abort(400)
+    reply = str(data.get("reply") or "").strip()[:300]
     with db() as con:
-        updated = con.execute("UPDATE items SET status=? WHERE id=? AND kind=?", (status, record, kind))
-    if not updated.rowcount:
-        abort(404)
+        row = con.execute("SELECT * FROM items WHERE id=? AND kind=?", (record, kind)).fetchone()
+        if row is None:
+            abort(404)
+        if kind == "feedback":
+            body = json.loads(row["body"])
+            if reply:
+                body["reply"] = reply
+            con.execute("UPDATE items SET status=?, body=? WHERE id=? AND kind=?",
+                        (status, json.dumps(body, ensure_ascii=False), record, kind))
+            write(con, "notification",
+                  "开发者已回复你的反馈" if reply else ("反馈已处理" if status == "resolved" else "反馈状态更新"),
+                  {"type": "feedback_reply", "feedback_id": record, "feedback_title": row["title"], "reply": reply},
+                  "active", owner=row["owner"])
+        else:
+            con.execute("UPDATE items SET status=? WHERE id=? AND kind=?", (status, record, kind))
     return jsonify(message="已更新。")
 
 
@@ -1262,10 +1502,18 @@ def research_source():
     try:
         fusion = predict_fusion_source(source_id)
         video_path = DATASET_ROOT / "video" / f"{source_id}.mp4"
-        camera = classify(video_path, pulse_enabled=True, source_hint=source_id) if video_path.is_file() else None
-        if camera is not None:
-            camera.pop("fusion", None)
-        return jsonify(fusion=fusion, camera=camera)
+        camera = None
+        camera_error = None
+        if video_path.is_file():
+            try:
+                camera = classify(video_path, pulse_enabled=True, source_hint=source_id)
+                camera.pop("fusion", None)
+            except ValueError as error:
+                camera_error = str(error)
+            except Exception:
+                app.logger.exception("Research video inference failed")
+                camera_error = "当前无法分析原视频。"
+        return jsonify(fusion=fusion, camera=camera, camera_error=camera_error)
     except ValueError as error:
         return jsonify(error=str(error)), 422
     except Exception:

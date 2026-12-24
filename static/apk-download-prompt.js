@@ -1,5 +1,5 @@
 (() => {
-  const promptKey = "jiuda_apk_prompt_2_3";
+  const promptKey = "jiuda_apk_prompt_2_4";
   let prompted = false;
 
   function canDownload() {

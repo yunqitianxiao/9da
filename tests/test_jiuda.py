@@ -1,6 +1,7 @@
 """Unit and integration test suite for Jiuda (Deepdrink)."""
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -97,16 +98,30 @@ class JiudaIntegrationTests(unittest.TestCase):
             con.execute("DELETE FROM venue_nominations WHERE owner != 'system'")
             con.execute("UPDATE venue_nominations SET stage='recommended', promoted_at=0, demoted_at=0 WHERE owner='system'")
 
-    def _register(self, client, username, password="password123"):
+    def _register(self, client, username, password="password123", email=None):
+        email = email or f"{username}@example.com"
+        with patch.object(jiuda_app, "_send_verification_email", return_value=True):
+            send_resp = client.post("/api/auth/register/send", json={"email": email})
+            if send_resp.status_code != 200:
+                return send_resp
+        with jiuda_app.db() as con:
+            row = con.execute(
+                "SELECT code FROM email_codes WHERE purpose='register' AND lower(email)=lower(?) ORDER BY created DESC LIMIT 1",
+                (email,),
+            ).fetchone()
         return client.post("/api/auth/register", json={
             "username": username, "password": password, "confirm": password,
+            "email": email, "code": row["code"],
         })
 
     def test_pages_and_downloads(self):
         client = jiuda_app.app.test_client()
         home_resp = client.get("/")
         self.assertEqual(home_resp.status_code, 200)
-        self.assertIn('data-go="scan"', home_resp.get_data(as_text=True))
+        self.assertIn('/static/lite/app.js', home_resp.get_data(as_text=True))
+        classic_resp = client.get("/classic")
+        self.assertEqual(classic_resp.status_code, 200)
+        self.assertIn('data-go="scan"', classic_resp.get_data(as_text=True))
         qr_resp = client.get("/qr.png?friend=abc12345678901234567")
         self.assertIn(qr_resp.status_code, (200, 503))
         if qr_resp.status_code == 200:
@@ -116,6 +131,34 @@ class JiudaIntegrationTests(unittest.TestCase):
             self.assertEqual(client.get("/download/jiuda.apk").status_code, 200)
         if (ROOT / "jiuda.ipa").is_file():
             self.assertEqual(client.get("/download/jiuda.ipa").status_code, 200)
+
+    def test_health_checks_database_without_login(self):
+        client = jiuda_app.app.test_client()
+        self.assertEqual(client.get("/api/health").get_json(), {"status": "ok"})
+        with patch.object(jiuda_app, "db", side_effect=sqlite3.OperationalError), self.assertLogs():
+            response = client.get("/api/health")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.get_json(), {"status": "unavailable"})
+
+    def test_research_source_preserves_fusion_when_video_fails(self):
+        client = jiuda_app.app.test_client()
+        self.assertEqual(self._register(client, "research_user").status_code, 200)
+        fusion = {"label": "sober"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "video").mkdir()
+            (root / "video" / "sample1.mp4").touch()
+            with (
+                patch.object(jiuda_app, "DATASET_ROOT", root),
+                patch.object(jiuda_app, "pulse_available", return_value=True),
+                patch.object(jiuda_app, "predict_fusion_source", return_value=fusion),
+                patch.object(jiuda_app, "classify", side_effect=ValueError("正脸画面不足")),
+            ):
+                response = client.post("/api/research/source", json={"source_id": "sample1"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), {
+            "fusion": fusion, "camera": None, "camera_error": "正脸画面不足",
+        })
 
     def test_auth_gate_and_user_isolation(self):
         c1 = jiuda_app.app.test_client()
@@ -137,7 +180,8 @@ class JiudaIntegrationTests(unittest.TestCase):
         self.assertEqual(self._register(c2, "user_beta").status_code, 200)
         st2 = c2.get("/api/state").get_json()
         self.assertEqual(st2["user"]["username"], "user_beta")
-        self.assertEqual(len(st2["mine"]), 0)
+        self.assertEqual(len(st2["mine"]), 1)
+        self.assertEqual(st2["mine"][0]["title"], "user_beta")
 
         self.assertEqual(c1.post("/api/auth/logout").status_code, 200)
         self.assertIsNone(c1.get("/api/state").get_json()["user"])
@@ -211,7 +255,12 @@ class JiudaIntegrationTests(unittest.TestCase):
         self.assertEqual(c1.post("/api/action/friend_request", json={"target": bob_id}).status_code, 200)
         req_id = c2.get("/api/state").get_json()["friend_requests"][0]["id"]
         self.assertEqual(c2.post("/api/action/friend_accept", json={"target": req_id}).status_code, 200)
-        self.assertTrue(len(c2.get("/api/state").get_json()["friend_ids"]) >= 1)
+        self.assertIn(bob_id, c1.get("/api/state").get_json()["friend_ids"])
+        self.assertEqual(c1.post("/api/action/friend_remove", json={"target": bob_id}).status_code, 200)
+        self.assertNotIn(bob_id, c1.get("/api/state").get_json()["friend_ids"])
+        self.assertEqual(c1.post("/api/action/friend_request", json={"target": bob_id}).status_code, 200)
+        new_request = c2.get("/api/state").get_json()["friend_requests"][0]["id"]
+        self.assertNotEqual(req_id, new_request)
 
         ev = c1.post("/api/action/event", json={
             "title": "周末微醺局", "location": "成都 · 玉林", "when": "周六 20:00",
@@ -301,6 +350,12 @@ class JiudaIntegrationTests(unittest.TestCase):
         self.assertEqual(len(msgs), 1)
         self.assertEqual(msgs[0]["text"], "晚上九点见")
 
+        for index in range(1, 82):
+            response = guest.post("/api/action/event_message", json={"target": ev_id, "detail": f"留言 {index}"})
+            self.assertEqual(response.status_code, 200)
+        msgs = host.get(f"/api/events/{ev_id}/messages").get_json()["messages"]
+        self.assertEqual([msg["text"] for msg in msgs], [f"留言 {index}" for index in range(2, 82)])
+
         # Host updates event, resets 6-digit code, kicks member, and cancels event
         self.assertEqual(host.post("/api/action/event_update", json={
             "target": ev_id, "title": "私密威士忌品鉴（改期）", "location": "成都 · 桐梓林",
@@ -316,6 +371,78 @@ class JiudaIntegrationTests(unittest.TestCase):
         self.assertEqual(host.post("/api/action/event_kick", json={"target": guest_member["join_id"]}).status_code, 200)
         self.assertEqual(host.post("/api/action/event_cancel", json={"target": ev_id}).status_code, 200)
         self.assertEqual(guest.get(f"/api/events/{ev_id}").status_code, 404)
+
+    def test_registered_users_visible_immediately_without_manual_profile(self):
+        u1 = jiuda_app.app.test_client()
+        u2 = jiuda_app.app.test_client()
+        self.assertEqual(self._register(u1, "new_alice").status_code, 200)
+        self.assertEqual(self._register(u2, "new_bob").status_code, 200)
+
+        u1_people = u1.get("/api/state").get_json()["people"]
+        u2_people = u2.get("/api/state").get_json()["people"]
+        bob_card = next((p for p in u1_people if p["name"] == "new_bob"), None)
+        alice_card = next((p for p in u2_people if p["name"] == "new_alice"), None)
+        self.assertIsNotNone(bob_card)
+        self.assertIsNotNone(alice_card)
+        self.assertEqual(u1.post("/api/action/friend_request", json={"target": bob_card["id"]}).status_code, 200)
+
+    def test_developer_feedback_and_admin_reply(self):
+        user = jiuda_app.app.test_client()
+        admin = jiuda_app.app.test_client()
+        self.assertEqual(self._register(user, "fb_user").status_code, 200)
+        fb = user.post("/api/action/feedback", json={
+            "category": "功能建议",
+            "title": "希望支持夜间模式",
+            "detail": "晚上在酒吧看手机更柔和",
+            "contact": "wx_test123",
+        })
+        self.assertEqual(fb.status_code, 200)
+        fb_id = fb.get_json()["item"]["id"]
+
+        self.assertEqual(admin.post("/api/admin/login", json={"token": jiuda_app.ADMIN_TOKEN}).status_code, 200)
+        mod = admin.post("/api/admin/moderate", json={
+            "id": fb_id, "kind": "feedback", "status": "resolved", "reply": "已排期下个版本优化",
+        })
+        self.assertEqual(mod.status_code, 200)
+
+        st = user.get("/api/state").get_json()
+        fb_item = next(m for m in st["mine"] if m["id"] == fb_id)
+        self.assertEqual(fb_item["status"], "resolved")
+        self.assertEqual(fb_item["body"]["reply"], "已排期下个版本优化")
+        self.assertTrue(any(n["body"].get("type") == "feedback_reply" for n in st["notifications"]))
+
+    def test_email_verification_flow_and_smtp(self):
+        client = jiuda_app.app.test_client()
+        # Unconfigured SMTP must reject with 503 (no demo_code bypass)
+        no_smtp = client.post("/api/auth/register/send", json={"email": "blocked@example.com"})
+        self.assertEqual(no_smtp.status_code, 503)
+        self.assertNotIn("demo_code", no_smtp.get_json())
+
+        # Registration without valid email code fails with 400
+        bad_reg = client.post("/api/auth/register", json={
+            "username": "bad_reg", "password": "password123", "confirm": "password123",
+            "email": "blocked@example.com", "code": "000000",
+        })
+        self.assertEqual(bad_reg.status_code, 400)
+
+        # Registration with verified SMTP code succeeds and marks email verified
+        self.assertEqual(self._register(client, "email_user", email="verified@example.com").status_code, 200)
+        st = client.get("/api/state").get_json()
+        self.assertTrue(st["user"]["email_verified"])
+        self.assertEqual(st["user"]["email"], "verified@example.com")
+
+        # Logged-in email change also enforces SMTP
+        with patch.object(jiuda_app, "_send_verification_email", return_value=True):
+            send_resp = client.post("/api/auth/email/send", json={"email": "newmail@example.com"})
+        self.assertEqual(send_resp.status_code, 200)
+        self.assertNotIn("demo_code", send_resp.get_json())
+        with jiuda_app.db() as con:
+            code = con.execute(
+                "SELECT code FROM email_codes WHERE purpose='bind' AND lower(email)='newmail@example.com' ORDER BY created DESC LIMIT 1"
+            ).fetchone()["code"]
+        self.assertEqual(client.post("/api/auth/email/verify", json={"email": "newmail@example.com", "code": "000000"}).status_code, 400)
+        self.assertEqual(client.post("/api/auth/email/verify", json={"email": "newmail@example.com", "code": code}).status_code, 200)
+        self.assertEqual(client.get("/api/state").get_json()["user"]["email"], "newmail@example.com")
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 "use strict";
 const body=document.querySelector("#admin-body"), links=document.querySelector("#admin-links"), signout=document.querySelector("#signout");
 const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const categories={"":"运营总览",users:"用户管理",event:"组局活动",merchant:"商户入驻",post:"广场内容",support:"互助社区",guard:"护卫队",feedback:"组局反馈",review:"搭友评价",tasting:"品鉴评论",join:"报名记录",vip:"会员意向",recharge:"充值演示"};
+const categories={"":"运营总览",users:"用户管理",event:"组局活动",merchant:"商户入驻",post:"广场内容",support:"互助社区",guard:"护卫队",feedback:"产品反馈",review:"搭友评价",tasting:"品鉴评论",join:"报名记录",vip:"会员意向",recharge:"充值演示"};
 const statuses={active:"公开",pending:"待审核",approved:"已通过",rejected:"未通过",resolved:"已处理",hidden:"已隐藏",cancelled:"已取消",demo:"演示登记"};
 let data, chosen="";
 async function api(path, payload) {
@@ -20,7 +20,7 @@ function render() {
   document.body.classList.remove("signed-out");
   links.innerHTML=Object.entries(categories).map(([key,label])=>'<button data-tab="'+key+'" class="'+(key===chosen?"active":"")+'">'+label+'</button>').join("");
   const records=data.items.filter(record=>!chosen || chosen===record.kind);
-  const details=record=>[record.body.location,record.body.when,record.body.venue,record.body.contact,record.body.name,record.body.detail,record.body.yuan&&"¥"+record.body.yuan].filter(Boolean).map(esc).join(" · ");
+  const details=record=>[record.body.category,record.body.username&&"@"+record.body.username,record.body.location,record.body.when,record.body.venue,record.body.contact,record.body.name,record.body.detail,record.body.reply&&"回复："+record.body.reply,record.body.yuan&&"¥"+record.body.yuan].filter(Boolean).map(esc).join(" · ");
   const seeds=chosen==="event"?data.seeded.map(record=>'<tr><td>'+esc(record.title)+'</td><td>示例组局</td><td>示例</td><td>'+esc(record.location)+'</td><td>—</td></tr>').join(""):"";
   const users=data.users||[];
   const fmtTime=ts=>ts?new Date(ts*1000).toLocaleString("zh-CN",{hour12:false}):"—";
@@ -56,7 +56,17 @@ document.addEventListener("click",async event=>{
     if(button===signout){await api("/api/admin/logout",{});login("");}
     if("tab" in d){chosen=d.tab;render();links.querySelector(".active")?.scrollIntoView({block:"nearest", inline:"nearest"});}
     if("refresh" in d)await refresh();
-    if(d.id){button.disabled=true;await api("/api/admin/moderate",{id:d.id,kind:d.kind,status:d.status});await refresh();}
+    if(d.id){
+      let reply="";
+      if(d.kind==="feedback"){
+        const input=prompt("输入回复给用户的说明（可留空直接处理）：");
+        if(input===null)return;
+        reply=input.trim();
+      }
+      button.disabled=true;
+      await api("/api/admin/moderate",{id:d.id,kind:d.kind,status:d.status,reply});
+      await refresh();
+    }
     if(d.userId){
       const act=d.userAction;
       const payload={id:d.userId,action:act};

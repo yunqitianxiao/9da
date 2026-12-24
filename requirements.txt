@@ -1,0 +1,13 @@
+Flask
+cheroot
+qrcode[pil]
+XGBoost
+
+# FacePhys rPPG 推理依赖。模型和 FacePhys 源码需要单独配置。
+joblib
+matplotlib
+numpy
+onnxruntime
+opencv-python-headless
+scikit-learn==1.7.2
+scipy

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#FBF9F5">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="酒搭">
+  <title>酒搭 · 清透版</title>
+  <link rel="icon" href="/static/jiuda.svg?v=9da-icon" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/jiuda-192.png?v=9da-icon">
+  <link rel="manifest" href="/static/site.webmanifest?v=9da-icon">
+  <link rel="preload" href="/static/lite/fonts/jiuda-kuaile.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/lite/fonts/jiuda-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/lite/style.css?v=20261219-lite2">
+  <script src="/static/mobile.js?v=20261225-sync" defer></script>
+  <script src="/static/lite/qr.js?v=20261219-lite2" defer></script>
+  <script src="/static/apk-download-prompt.js?v=2.4" defer></script>
+  <script src="/static/lite/app.js?v=20261225-sync" defer></script>
+</head>
+<body>
+  <div class="phone">
+    <div class="blobs" aria-hidden="true">
+      <i style="--x:-80px;--y:90px;--s:320px;--c:#BFE6EA;--o:.9"></i>
+      <i style="--x:170px;--y:40px;--s:300px;--c:#F7DFA0;--o:.95"></i>
+      <i style="--x:120px;--y:300px;--s:280px;--c:#F9C9D2;--o:.7"></i>
+      <i style="--x:-60px;--y:560px;--s:300px;--c:#F6E3B4;--o:.6"></i>
+      <i style="--x:230px;--y:600px;--s:240px;--c:#C9E9EC;--o:.7"></i>
+    </div>
+    <main id="app" aria-live="polite">
+      <p class="loading">正在倒酒…</p>
+    </main>
+    <nav id="tabbar" class="tabbar glass" aria-label="主导航" hidden></nav>
+  </div>
+  <dialog id="sheet" class="sheet" aria-labelledby="sheet-title">
+    <div class="sheet-head"><strong id="sheet-title"></strong><button type="button" class="round glass" data-close aria-label="关闭">✕</button></div>
+    <div id="sheet-body"></div>
+  </dialog>
+  <div id="toast" role="status"></div>
+</body>
+</html>

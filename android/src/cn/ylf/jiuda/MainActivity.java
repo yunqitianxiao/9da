@@ -56,6 +56,8 @@ public final class MainActivity extends Activity {
     private static final int PICK_FILE = 10;
     private static final int ALLOW_CAMERA = 11;
     private static final int ALLOW_CAMERA_FOR_FILE = 12;
+    private static final int SAVE_QR = 15;
+    private byte[] pendingQr;
     private static final int ALLOW_LOCATION = 13;
     private static final int ALLOW_NOTIFICATIONS = 14;
     private static final String LOCATION_PATH = "/__jiuda_android_location";
@@ -67,8 +69,9 @@ public final class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private LocationListener locationListener;
     private boolean locationBusy;
+    private boolean locationAsked;
     private int locationAttempt;
-    private boolean automaticLocationChecked;
+    private String locationPoint = "null";
     private final Runnable locationTimeout = () -> finishLocation(null, "暂时无法定位，请检查系统定位或手动选择城市。");
 
     private WebView web;
@@ -130,7 +133,7 @@ public final class MainActivity extends Activity {
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString() + " JiudaApp/2.2");
+        settings.setUserAgentString(settings.getUserAgentString() + " JiudaApp/2.4");
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -140,7 +143,12 @@ public final class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri target = request.getUrl();
                 if (request.isForMainFrame() && sameOrigin(target) && LOCATION_PATH.equals(target.getPath())) {
-                    startLocation(true);
+                    startLocation(!"1".equals(target.getQueryParameter("auto")));
+                    return true;
+                }
+                if (request.isForMainFrame() && sameOrigin(target)
+                        && "/__jiuda_save_qr".equals(target.getPath())) {
+                    requestQrSave();
                     return true;
                 }
                 if (sameOrigin(target) && !"/admin".equals(target.getPath())) return false;
@@ -153,12 +161,6 @@ public final class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 if (!sameOrigin(Uri.parse(url))) return;
-                if (!automaticLocationChecked) {
-                    automaticLocationChecked = true;
-                    if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-                        startLocation(false);
-                    }
-                }
                 flushPendingRoute();
                 // Older deployed pages can still open the native permission flow.
                 view.evaluateJavascript("if (!window.jiudaLocationResult && !window.jiudaLegacyLocation) {"
@@ -214,7 +216,13 @@ public final class MainActivity extends Activity {
     private void startLocation(boolean interactive) {
         if (locationBusy) return;
         locationBusy = true;
+        locationPoint = "null";
         if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            if (!interactive && locationAsked) {
+                locationBusy = false;
+                return;
+            }
+            locationAsked = true;
             requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION}, ALLOW_LOCATION);
             return;
         }
@@ -224,7 +232,7 @@ public final class MainActivity extends Activity {
     private void readCityLocation(boolean interactive) {
         LocationManager manager = getSystemService(LocationManager.class);
         String provider = LocationManager.NETWORK_PROVIDER;
-        if (manager == null || !manager.isProviderEnabled(provider) || !Geocoder.isPresent()) {
+        if (manager == null || !manager.isProviderEnabled(provider)) {
             finishLocation(null, interactive ? "请打开系统定位，或手动选择城市。" : null);
             return;
         }
@@ -233,6 +241,12 @@ public final class MainActivity extends Activity {
         locationListener = point -> {
             if (!point.hasAccuracy() || point.getAccuracy() > 10000) return;
             stopLocationUpdates();
+            locationPoint = "{latitude:" + point.getLatitude() + ",longitude:"
+                    + point.getLongitude() + ",accuracy:" + point.getAccuracy() + "}";
+            if (!Geocoder.isPresent()) {
+                finishLocation(null, null);
+                return;
+            }
             new Thread(() -> {
                 String city = null;
                 try {
@@ -278,7 +292,7 @@ public final class MainActivity extends Activity {
         String clean = city == null ? "" : city.trim().replaceFirst("市$", "");
         String message = error == null ? "" : error;
         web.evaluateJavascript("if (window.jiudaLocationResult) window.jiudaLocationResult("
-                + JSONObject.quote(clean) + "," + JSONObject.quote(message) + ");"
+                + JSONObject.quote(clean) + "," + JSONObject.quote(message) + "," + locationPoint + ");"
                 + "else if (" + JSONObject.quote(clean) + " && typeof setCity==='function') setCity("
                 + JSONObject.quote(clean) + ");"
                 + "else if (" + JSONObject.quote(message) + " && typeof toast==='function') toast("
@@ -347,9 +361,45 @@ public final class MainActivity extends Activity {
         }
     }
 
+    // Read only the invitation image from the current first-party page.
+    private void requestQrSave() {
+        if (pendingQr != null || web.getUrl() == null || !sameOrigin(Uri.parse(web.getUrl()))) return;
+        web.evaluateJavascript("window.jiudaQrPng?.() || ''", value -> {
+            if (value == null || value.length() > 1500000 || !value.startsWith("\"data:image/png;base64,")) return;
+            try {
+                String encoded = value.substring(value.indexOf(',') + 1, value.length() - 1);
+                pendingQr = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT);
+                Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType("image/png")
+                        .putExtra(Intent.EXTRA_TITLE, "酒搭邀请二维码.png");
+                startActivityForResult(save, SAVE_QR);
+            } catch (IllegalArgumentException | ActivityNotFoundException e) {
+                pendingQr = null;
+                android.widget.Toast.makeText(this, "无法打开保存窗口", android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == SAVE_QR) {
+            byte[] image = pendingQr;
+            pendingQr = null;
+            if (result != RESULT_OK || data == null || data.getData() == null || image == null) return;
+            Uri destination = data.getData();
+            new Thread(() -> {
+                try (java.io.OutputStream out = getContentResolver().openOutputStream(destination)) {
+                    if (out == null) throw new IOException();
+                    out.write(image);
+                } catch (IOException | SecurityException error) {
+                    runOnUiThread(() -> android.widget.Toast.makeText(this, "二维码保存失败", android.widget.Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                runOnUiThread(() -> android.widget.Toast.makeText(this, "二维码已保存", android.widget.Toast.LENGTH_SHORT).show());
+            }, "save-invite").start();
+            return;
+        }
         if (code != PICK_FILE || pendingFile == null) return;
         ValueCallback<Uri[]> callback = pendingFile;
         pendingFile = null;
@@ -373,6 +423,14 @@ public final class MainActivity extends Activity {
             startActivity(new Intent("tel".equals(scheme) ? Intent.ACTION_DIAL : Intent.ACTION_VIEW, address));
         } catch (ActivityNotFoundException ignored) {
             showFailure();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (web != null && web.getUrl() != null && sameOrigin(Uri.parse(web.getUrl()))) {
+            web.evaluateJavascript("window.dispatchEvent(new Event('jiuda-resume'))", null);
         }
     }
 
